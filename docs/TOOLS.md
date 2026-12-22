@@ -31,6 +31,8 @@
 `telegram-send-location` (геопозиция, в т.ч. live), `telegram-send-venue`, `telegram-send-contact`, `telegram-send-dice` (🎲🎯🎰🏀⚽🎳)
 
 ## Реакции
+В `telegram-send-reaction` кастомный эмодзи задаётся строкой `custom:<document_id>` — в том же виде его возвращает чтение реакций. Нужен Telegram Premium либо чат, где эта реакция разрешена.
+
 `telegram-send-reaction`, `telegram-get-reactions`, `telegram-set-default-reaction`, `telegram-get-top-reactions`, `telegram-get-recent-reactions`, `telegram-send-paid-reaction` (⭐), `telegram-get-paid-reaction-privacy`, `telegram-toggle-paid-reaction-privacy`, `telegram-set-chat-reactions`
 
 ## Опросы

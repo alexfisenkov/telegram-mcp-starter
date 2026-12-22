@@ -2,7 +2,7 @@
 
 ## Состав установленного runtime
 
-Публичный дистрибутив закреплён в корневых `package.json` и `package-lock.json`: Node.js 22+, `@overpod/mcp-telegram@1.43.1`, `telegram` через override `npm:teleproto@1.233.0` и Playwright 1.62.1. Сам upstream пакет — лишь база runtime. Установщик применяет к нему 19 файловых postimages из `runtime/files/`; их ожидаемые версии и SHA-256 перечислены в `runtime/manifest.json`, а применение и проверка выполняются `tools/apply-patches.mjs`.
+Публичный дистрибутив закреплён в корневых `package.json` и `package-lock.json`: Node.js 22+, `@overpod/mcp-telegram@1.43.1`, `telegram` через override `npm:teleproto@1.233.0` и Playwright 1.62.1. Сам upstream пакет — лишь база runtime. Установщик применяет к нему 20 файловых postimages из `runtime/files/`; их ожидаемые версии и SHA-256 перечислены в `runtime/manifest.json`, а применение и проверка выполняются `tools/apply-patches.mjs`.
 
 npm поднимает alias `telegram` в корневой `node_modules/telegram` (рядом с `node_modules/@overpod/mcp-telegram`); `tools/apply-patches.mjs` и `tools/doctor.mjs` ищут его так же, как Node: сначала вложенный, затем поднятый. teleproto 1.233 тянет `cifrante` 0.8.1 с готовыми нативными сборками `@cifrante/*` (optional, без install-скриптов); lockfile хранит все восемь платформенных вариантов, `npm ci` ставит подходящий для ОС ученика, а `tests/installer-parity.mjs` проверяет их наличие.
 

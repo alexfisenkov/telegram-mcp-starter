@@ -674,6 +674,17 @@ function fisCaptionPeerIdentity(peer) {
     if (peer instanceof Api.PeerChannel) return { type: "PeerChannel", id: peer.channelId.toString() };
     return null;
 }
+// Build a reaction from its string form; custom:<document_id> is the form reads return.
+// Validate before any request: the library silently truncates ids above int64.
+const FIS_MAX_DOCUMENT_ID = bigInt("9223372036854775807");
+function fisReactionFromString(value) {
+    if (!/^\s*custom/i.test(value))
+        return new Api.ReactionEmoji({ emoticon: value });
+    const id = /^custom:([1-9]\d{0,18})$/.exec(value)?.[1];
+    if (!id || bigInt(id).greater(FIS_MAX_DOCUMENT_ID))
+        throw new Error(`Invalid custom emoji reaction ${JSON.stringify(value)}: expected custom:<document_id>, where document_id is a positive 64-bit integer, e.g. custom:5368324170671202286`);
+    return new Api.ReactionCustomEmoji({ documentId: bigInt(id) });
+}
 export class TelegramService {
     client = null;
     apiId;
@@ -3538,11 +3549,12 @@ export class TelegramService {
     async sendReaction(chatId, messageId, emoji, addToExisting = false) {
         if (!this.client || !this.connected)
             throw new Error(NOT_CONNECTED_ERROR);
+        // parse before any request, so a bad id never reaches the network
+        const requested = emoji ? (Array.isArray(emoji) ? emoji : [emoji]).map(fisReactionFromString) : [];
         const resolved = await this.resolvePeer(chatId);
         const peer = await this.client.getInputEntity(resolved);
         const reactionList = [];
         if (emoji) {
-            const emojis = Array.isArray(emoji) ? emoji : [emoji];
             if (addToExisting) {
                 // Fetch current reactions to preserve them
                 const msgs = await this.client.getMessages(resolved, { ids: [messageId] });
@@ -3555,9 +3567,7 @@ export class TelegramService {
                     }
                 }
             }
-            for (const e of emojis) {
-                reactionList.push(new Api.ReactionEmoji({ emoticon: e }));
-            }
+            reactionList.push(...requested);
         }
         // empty array = remove all reactions
         const result = await this.client.invoke(new Api.messages.SendReaction({

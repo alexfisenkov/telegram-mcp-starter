@@ -13,7 +13,7 @@
       "path": "dist/telegram-client.js",
       "source": "upstream-postimage",
       "preimageSha256": "0f327c726a8b9030c63f3632be6b13529d5f64d5e1c2959744d5a93bca495ded",
-      "postimageSha256": "612803fec86f46945bd4b909ed3760a7be7df74354b42aa41d52172828518d1f"
+      "postimageSha256": "513b305e8e9f1c84b953557ecee002da44051dff6db2527387e577aaa487aaae"
     },
     {
       "path": "dist/telegram-helpers.js",
@@ -86,6 +86,12 @@
       "source": "upstream-postimage",
       "preimageSha256": "fdb0b87f59cc8b021b1f19bd82b773ab21f2bd8322c5b6ee85deb1d38030b995",
       "postimageSha256": "1fb9cd572830d65cc6cdaf903c550e0eb127fdc6a1221f6e76fa2ebdc929665e"
+    },
+    {
+      "path": "dist/tools/reactions.js",
+      "source": "upstream-postimage",
+      "preimageSha256": "010f850f9893aee18d2a4d0a05f022a399ac53d96988e7ac160e795f22bce29e",
+      "postimageSha256": "a8433bc966fae5a4c95055c5b6830e755f9f63964df5696ef84c7d08c98d5465"
     },
     {
       "path": "dist/miniapp-shim.js",

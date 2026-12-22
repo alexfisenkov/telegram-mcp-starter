@@ -4190,7 +4190,7 @@
                 "type": "array"
               }
             ],
-            "description": "Reaction emoji(s): single '👍' or array ['👍','🔥']. Omit to remove all reactions"
+            "description": "Reaction emoji(s): single '👍' or array ['👍','🔥']. A custom emoji is 'custom:<document_id>', exactly as telegram-get-reactions and telegram-read-messages return it; both kinds can be mixed. Custom emoji need Telegram Premium or a chat that allows them. Omit to remove all reactions"
           },
           "messageId": {
             "description": "Message ID to react to",

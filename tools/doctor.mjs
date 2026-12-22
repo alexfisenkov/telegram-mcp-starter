@@ -46,8 +46,8 @@ try {
       manifest.telegramDependency?.alias !== "telegram") {
     throw new Error("установленная telegram dependency не совпадает с закреплённым teleproto alias");
   }
-  if (!Array.isArray(manifest.files) || manifest.files.length !== 19) {
-    throw new Error("manifest должен перечислять 19 runtime-файлов");
+  if (!Array.isArray(manifest.files) || manifest.files.length !== 20) {
+    throw new Error("manifest должен перечислять 20 runtime-файлов");
   }
   for (const entry of manifest.files) {
     if (typeof entry.path !== "string" || entry.path.startsWith("/") || entry.path.split(/[\\/]/).includes("..")) {

@@ -25,6 +25,7 @@ const EXPECTED_PATHS = [
   'dist/tools/extras.js',
   'dist/tools/chats.js',
   'dist/tools/account.js',
+  'dist/tools/reactions.js',
   'dist/miniapp-shim.js',
   'dist/miniapp-browser.js',
   'dist/tools/miniapps.js',
