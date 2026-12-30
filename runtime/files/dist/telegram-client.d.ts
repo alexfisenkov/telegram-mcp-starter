@@ -651,6 +651,7 @@ export declare class TelegramService {
     private readParticipant;
     private resolveChatExact;
     private forgetExactChats;
+    private reloadChat;
     private findDialogGroups;
     private findChatExact;
     private isParticipantInGroup;

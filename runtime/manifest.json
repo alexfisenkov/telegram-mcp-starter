@@ -13,7 +13,7 @@
       "path": "dist/telegram-client.js",
       "source": "upstream-postimage",
       "preimageSha256": "0f327c726a8b9030c63f3632be6b13529d5f64d5e1c2959744d5a93bca495ded",
-      "postimageSha256": "63ecaefff65b3f520d3c1dee3d405eee00dfff883c626bfb825b431d1568b7ce"
+      "postimageSha256": "9d84f5cb6e9e6ed3b2da6690aa29ee433b9a95d635437757cb5270566a2b75e8"
     },
     {
       "path": "dist/telegram-helpers.js",
@@ -25,7 +25,7 @@
       "path": "dist/telegram-client.d.ts",
       "source": "upstream-postimage",
       "preimageSha256": "452287a02d5498e2c2f29d5e250ee29c6f4e08c2a77e3fc9849ffb68fae06a48",
-      "postimageSha256": "937d14a0aa69a3797a095daceae7e1bc4ebaa3251933155f2f89db2876c9b251"
+      "postimageSha256": "1c9f2e8314334caf9619279453c4026b6c98f714f2c11d952a50fcd3f6f192a6"
     },
     {
       "path": "dist/master.js",
@@ -37,7 +37,7 @@
       "path": "dist/client.js",
       "source": "upstream-postimage",
       "preimageSha256": "21816c20794816a5850ff649def69cd58f413b722620f610a22fd4e2a86d6f9a",
-      "postimageSha256": "f837aebd46e62b0108430ef6822696194115af10ba52de1b5bcda16e1f6f67fa"
+      "postimageSha256": "64d98b76f50068f62a8597e24a9d864dfa165b7add24801762b1cf6045637e5e"
     },
     {
       "path": "dist/tools/messages.js",

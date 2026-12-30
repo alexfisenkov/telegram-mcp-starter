@@ -29,7 +29,7 @@ const forbidden = () => Object.assign(new Error('Your admin rights do not allow 
 /** The fake server refuses rights the caller lacks, like Telegram does. */
 function fixture({ target = member, own = admin(HELD), broadcast = false, grant, onEdit, onRead } = {}) {
   const state = { target, edits: [], targetReads: 0, options: [] };
-  const channel = new Api.Channel({ id: 9n, title: 'Synthetic', photo: new Api.ChatPhotoEmpty(), date: 1, megagroup: !broadcast, broadcast });
+  const channel = new Api.Channel({ id: 9n, username: 'synthetic_group', title: 'Synthetic', photo: new Api.ChatPhotoEmpty(), date: 1, megagroup: !broadcast, broadcast });
   const service = Object.create(TelegramService.prototype);
   service.connected = true;
   service.entityCache = new Map();
@@ -38,6 +38,7 @@ function fixture({ target = member, own = admin(HELD), broadcast = false, grant,
   service.client = {
     async getEntity(id) { return id === CHAT ? channel : new Api.User({ id: 7n, accessHash: 3n, firstName: 'Synthetic' }); },
     async invoke(request, _dcId, options) {
+      if (request instanceof Api.channels.GetChannels) return { chats: [channel] };
       state.options.push(options);
       if (request instanceof Api.channels.GetParticipant) {
         if (request.participant instanceof Api.InputPeerSelf) return { participant: own };

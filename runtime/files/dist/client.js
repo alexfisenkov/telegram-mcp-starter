@@ -186,7 +186,7 @@ export class IpcClient {
                 signal.addEventListener("abort", onAbort, { once: true });
             }
             this.pending.set(id, entry);
-            socket.write(encodeMessage({ type: "tool", id, tool: toOwnerToolName(tool, args), args, deadline: Date.now() + this.callTimeoutMs })); // Telegram MCP Starter (M33)
+            socket.write(encodeMessage({ type: "tool", id, tool: toOwnerToolName(tool, args), args, deadline: Date.now() + Math.min(this.callTimeoutMs, 55_000) })); // Telegram MCP Starter (M33)
         });
     }
     /** Request QR login flow from master. `onQr` fires for each QR URL frame (refreshes ~every 10s).

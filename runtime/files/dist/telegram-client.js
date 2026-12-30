@@ -4467,14 +4467,40 @@ export class TelegramService {
      * an ID, @username, link, or a title that exactly one of the account's chats has.
      */
     async resolveChatExact(chatId) {
-        // Remembered by ID, @username and link only; an hour bounds a stale title or a username that moved.
-        const known = this.exactChats?.get(chatId.trim());
-        if (known && known.until > Date.now())
-            return known.entity;
-        const { entity, cacheable } = await this.findChatExact(chatId);
-        if (cacheable)
-            (this.exactChats ??= new Map()).set(chatId.trim(), { entity, until: Date.now() + 3_600_000 });
-        return entity;
+        // Remembered by ID, @username and link only. A name may have moved to another chat since, so whatever
+        // was not looked up just now is reloaded by ID and compared before anything is written to it.
+        const key = chatId.trim();
+        const known = this.exactChats?.get(key);
+        if (known && known.until > Date.now()) {
+            const current = await this.reloadChat(known.entity);
+            if (current && known.matches(current))
+                return current;
+            this.exactChats.delete(key);
+        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const { entity, matches, listed, cacheable } = await this.findChatExact(chatId);
+            const current = listed ? await this.reloadChat(entity) : entity;
+            if (current && (!listed || matches(current))) {
+                if (cacheable)
+                    (this.exactChats ??= new Map()).set(key, { entity: current, matches, until: Date.now() + 3_600_000 });
+                return current;
+            }
+            this.recentDialogs = undefined;
+        }
+        throw new Error(`"${chatId}" no longer matches the chat found for it. Nothing was changed. Use the ID.`);
+    }
+    /** The chat as Telegram knows it now; undefined if it is gone. A failed check is a refusal. */
+    async reloadChat(entity) {
+        const request = entity instanceof Api.Channel
+            ? new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: entity.id, accessHash: entity.accessHash ?? bigInt.zero })] })
+            : new Api.messages.GetChats({ id: [entity.id] });
+        try {
+            const { chats } = await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout: 5_000 });
+            return chats.find((c) => String(c.id) === String(entity.id));
+        }
+        catch (e) {
+            throw new Error(`Could not verify that "${entity.title}" (${entity.id}) is still the requested chat. Nothing was changed; try again. (${e?.message ?? e})`);
+        }
     }
     forgetExactChats() {
         this.exactChats?.clear();
@@ -4505,8 +4531,12 @@ export class TelegramService {
             let failure;
             try {
                 const entity = await this.client.getEntity(text);
-                if (matches(entity))
-                    return { entity, cacheable: true };
+                if (matches(entity)) {
+                    const name = text.match(/^(?:@|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.(?:me|dog)\/)([a-z]\w+)\/?$/i)?.[1].toLowerCase();
+                    const hasName = (e) => isGroup(e) && [e.username, ...(e.usernames ?? []).filter((u) => u.active).map((u) => u.username)].some((u) => u?.toLowerCase() === name);
+                    // Invite links and other forms carry no name to compare: look them up every time.
+                    return { entity, matches: isId ? matches : hasName, cacheable: isId || name !== undefined };
+                }
             }
             catch (e) {
                 failure = e;
@@ -4515,13 +4545,14 @@ export class TelegramService {
                 throw new Error(`"${chatId}" is not a group or channel this account can manage. Nothing was changed.${failure ? ` (${failure.message})` : ""}`);
             const found = await this.findDialogGroups(matches);
             if (found.length === 1)
-                return { entity: found[0], cacheable: true };
+                return { entity: found[0], matches, listed: true, cacheable: true };
             throw new Error(`No single group or channel with ID ${text} among this account's chats. Nothing was changed. Use the -100… form of the ID or @username.`);
         }
         const query = text.toLowerCase();
-        const exact = await this.findDialogGroups((e) => isGroup(e) && query !== "" && e.title?.trim().toLowerCase() === query);
+        const isTitled = (e) => isGroup(e) && query !== "" && e.title?.trim().toLowerCase() === query;
+        const exact = await this.findDialogGroups(isTitled);
         if (exact.length === 1)
-            return { entity: exact[0], cacheable: false };
+            return { entity: exact[0], matches: isTitled, listed: true, cacheable: false };
         const similar = exact.length > 1 ? exact : this.recentDialogs.entities.filter((e) => isGroup(e) && query !== "" && e.title?.toLowerCase().includes(query));
         const list = similar.slice(0, 10).map((e) => `\n  ${e.title} (${markedId(e)})`).join("");
         throw new Error(`${exact.length > 1 ? `Several chats are titled "${text}"` : `No chat is titled exactly "${text}"`}. Nothing was changed. Use the ID, @username or a link.${list ? ` Similar:${list}` : ""}`);
