@@ -433,6 +433,25 @@ export function missingRestrictFlags(rights, flags) {
 export function describeUntilDate(untilDate) {
     return !untilDate || untilDate >= 2147483647 ? "forever" : new Date(untilDate * 1000).toISOString();
 }
+const UNTIL_TOLERANCE_SECONDS = 5;
+export function isForever(untilDate) {
+    return describeUntilDate(untilDate) === "forever";
+}
+/** Telegram may round the term, so a few seconds are not a difference; "forever" matches only itself. */
+export function sameUntilDate(a, b) {
+    return isForever(a) || isForever(b) ? isForever(a) === isForever(b) : Math.abs(a - b) <= UNTIL_TOLERANCE_SECONDS;
+}
+/** When a moderation call must be over: before the owner's own ceiling and a typical 60 s MCP client timeout. */
+export function moderationDeadline() {
+    const ipc = Number(process.env.MCP_TELEGRAM_IPC_TIMEOUT_MS);
+    const ceiling = Math.max(28_000, (Number.isFinite(ipc) && ipc > 0 ? ipc : 30_000) - 2_000);
+    return Date.now() + Math.min(ceiling - 3_000, 50_000);
+}
+/** Telegram answered "no". Anything else (timeout, dropped link, 5xx) leaves the outcome unknown. */
+export function isDefiniteRefusal(error) {
+    const code = error?.errorMessage;
+    return typeof code === "string" && code !== "" && !(error.code >= 500) && !/RPC_CALL_FAIL|RPC_MCGET_FAIL|CONNECTION_NOT_INITED|MSG_WAIT|TIMEOUT|TIMEDOUT/i.test(code);
+}
 /** Turn Telegram's error codes for channels.editBanned into something actionable; the code is kept. */
 export function explainRestrictError(error) {
     const raw = error?.errorMessage || error?.message || String(error);

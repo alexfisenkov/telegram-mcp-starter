@@ -122,11 +122,11 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "duration": {
-            "description": "Ban length: \"30m\", \"2h\", \"7d\", \"1d 12h\" (1 minute to 365 days) or \"forever\". Omit for a permanent ban. When it ends the user may rejoin but is not re-added",
+            "description": "Ban length: \"30m\", \"2h\", \"7d\", \"1d 12h\" (1 minute to 365 days) or \"forever\". Omit for a permanent ban. A user already banned forever is refused: unban first. When it ends the user may rejoin but is not re-added",
             "type": "string"
           },
           "userId": {
@@ -3017,7 +3017,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "userId": {
@@ -3755,7 +3755,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "userId": {
@@ -3986,7 +3986,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username (supergroup)",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "deny": {
@@ -5048,7 +5048,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "rights": {
@@ -6171,7 +6171,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "properties": {
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
           },
           "userId": {

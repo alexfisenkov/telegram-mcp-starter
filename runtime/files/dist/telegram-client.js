@@ -19,9 +19,9 @@ import { computeCheck } from "telegram/Password.js";
 import { StringSession } from "telegram/sessions/index.js";
 import { Api } from "telegram/tl/index.js";
 import { getInputUser } from "telegram/Utils.js";
-import { RateLimiter } from "./rate-limiter.js";
+import { extractFloodWaitSeconds, RateLimiter } from "./rate-limiter.js";
 import { buildReplyTo, buildStoryPrivacyRules, describeAdminLogAction, describeAdminLogDetails, describeKeyboardButton, detectMediaType, extractDiceResult, extractMessageId, extractPeerId, extractPollMediaFromUpdates, extractStoryIdFromUpdates, generateRandomBigInt, mergeBannedRights, normalizeKeyboardButton, reactionToEmoji, summarizeAllStories, summarizeBoostsList, summarizeBoostsStatus, summarizeBroadcastStats, summarizeBusinessChatLink, summarizeBusinessChatLinks, summarizeChannelDifference, summarizeDiscussionMessage, summarizeEmojiStatus, summarizeGroupCall, summarizeGroupCallParticipants, summarizeGroupsForDiscussion, summarizeMegagroupStats, summarizeMyBoosts, summarizePeer, summarizePeerStories, summarizePoll, summarizeQuickReplies, summarizeQuickReplyMessages, summarizeReadParticipants, summarizeReportResult, summarizeSavedMusic, summarizeStarsStatus, summarizeStoriesById, summarizeStoryViewsList, summarizeUpdatesDifference, } from "./telegram-helpers.js";
-import { checkAdminRights, describeUntilDate, expandRestrictFlags, explainRestrictError, grantedAdminRights, missingRestrictFlags, parseRestrictDuration } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
+import { ADMIN_RIGHTS, checkAdminRights, describeUntilDate, expandRestrictFlags, explainRestrictError, grantedAdminRights, isDefiniteRefusal, isForever, missingRestrictFlags, moderationDeadline, parseRestrictDuration, sameUntilDate } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { GetSavedMusicRequest } from "./tl/saved-music.js";
 // Telegram MCP Starter (M22): сколько ждать очередной кусок файла (TELEGRAM_DOWNLOAD_STALL_MS, 120 с).
 // Меньше потолка чтения в master.js, поэтому .part успевает удалиться здесь.
@@ -4242,7 +4242,7 @@ export class TelegramService {
     async kickUser(chatId, userId) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
-        const entity = await this.resolveChat(chatId);
+        const entity = await this.resolveChatExact(chatId);
         const user = await this.client.getEntity(userId);
         if (!(user instanceof Api.User))
             throw new Error("Target is not a user");
@@ -4263,29 +4263,52 @@ export class TelegramService {
         else if (entity instanceof Api.Chat) {
             await this.client.invoke(new Api.messages.DeleteChatUser({ chatId: entity.id, userId: inputUser }));
         }
+        return { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
     }
-    // Telegram MCP Starter (M33): optional `duration`; without it the ban is permanent, as before.
+    // Telegram MCP Starter (M33): optional `duration`; without it the ban is permanent and sent exactly as before.
     async banUser(chatId, userId, duration) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
+        const deadline = moderationDeadline();
         const seconds = duration === undefined ? 0 : parseRestrictDuration(duration);
-        const entity = await this.resolveChat(chatId);
+        const entity = await this.resolveChatExact(chatId);
         const user = await this.client.getEntity(userId);
         if (!(user instanceof Api.User))
             throw new Error("Target is not a user");
         if (!(entity instanceof Api.Channel))
             throw new Error("Ban is only supported for supergroups and channels");
         const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
-        if (seconds > 0) {
-            const { untilDate, actual } = await this.editBannedForTerm(entity, inputUser, ["viewMessages"], seconds, `banUser in ${chatId}`);
-            return { until: describeUntilDate(untilDate), warning: this.bannedStateWarning(actual, ["viewMessages"], untilDate) };
+        const chat = { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
+        if (duration === undefined) {
+            await this.client.invoke(new Api.channels.EditBanned({
+                channel: entity,
+                participant: inputUser,
+                bannedRights: new Api.ChatBannedRights({ untilDate: 0, viewMessages: true }),
+            }));
+            return { ...chat, until: "forever" };
         }
-        await this.client.invoke(new Api.channels.EditBanned({
-            channel: entity,
-            participant: inputUser,
-            bannedRights: new Api.ChatBannedRights({ untilDate: 0, viewMessages: true }),
-        }));
-        return { until: "forever" };
+        const refusal = (p, sent) => {
+            if (p instanceof Api.ChannelParticipantCreator || p instanceof Api.ChannelParticipantAdmin)
+                return "The target is an admin or the creator of this chat. Remove the admin rights first (telegram-remove-admin).";
+            // After our own unconfirmed attempt a permanent ban may be ours, so only the first look counts.
+            if (!sent && seconds > 0 && p instanceof Api.ChannelParticipantBanned && p.bannedRights?.viewMessages && isForever(p.bannedRights.untilDate))
+                return "The target is already banned forever; a timed ban would shorten that. If this is intended, lift the ban first (telegram-unban-user) and repeat.";
+            return undefined;
+        };
+        try {
+            const r = await this.editBannedForTerm(entity, inputUser, ["viewMessages"], seconds, deadline, refusal);
+            const earlier = r.before instanceof Api.ChannelParticipantBanned ? r.before.bannedRights : undefined;
+            return {
+                ...chat,
+                until: describeUntilDate(r.untilDate),
+                replaced: earlier ? `${earlier.viewMessages ? "ban" : "restriction"} (its end: ${describeUntilDate(earlier.untilDate)})` : undefined,
+                rewritten: r.rewritten,
+                warning: r.warning,
+            };
+        }
+        catch (e) {
+            throw explainRestrictError(e);
+        }
     }
     /**
      * Telegram MCP Starter (M33): restrict one member of a supergroup. They stay in the group and keep
@@ -4294,72 +4317,186 @@ export class TelegramService {
     async restrictUser(chatId, userId, duration, deny) {
         if (!this.client || !this.connected)
             throw new Error(NOT_CONNECTED_ERROR);
+        const deadline = moderationDeadline();
         const seconds = parseRestrictDuration(duration);
         const flags = expandRestrictFlags(deny);
-        const entity = await this.resolveChat(chatId);
+        const entity = await this.resolveChatExact(chatId);
         if (entity instanceof Api.Chat)
             throw new Error("Restricting one member works only in supergroups, and this is a basic group. Upgrade it to a supergroup first, or limit everyone with telegram-set-chat-permissions.");
         if (!(entity instanceof Api.Channel) || entity.broadcast)
             throw new Error("Restricting one member works only in supergroups. In a channel use telegram-ban-user.");
+        // editBanned would demote an admin the account may edit, and would let a banned user back in.
+        const refusal = (p) => {
+            if (p instanceof Api.ChannelParticipantCreator || p instanceof Api.ChannelParticipantAdmin)
+                return "The target is an admin or the creator of this chat and cannot be restricted. Remove the admin rights first (telegram-remove-admin).";
+            if (p instanceof Api.ChannelParticipantBanned && p.bannedRights?.viewMessages)
+                return "The target is banned from this chat; restricting would let them back in. Unban them first (telegram-unban-user).";
+            return undefined;
+        };
         try {
             const user = await this.client.getEntity(userId);
             if (!(user instanceof Api.User))
                 throw new Error("Target is not a user");
             const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
-            // Look first: editBanned would demote an admin the account may edit, and would let a banned user back in.
-            const before = await this.getParticipantOrNull(entity, inputUser);
-            if (before instanceof Api.ChannelParticipantCreator || before instanceof Api.ChannelParticipantAdmin)
-                throw new Error("The target is an admin or the creator of this chat and cannot be restricted. Remove the admin rights first (telegram-remove-admin). Nothing was changed.");
-            if (before instanceof Api.ChannelParticipantBanned && before.bannedRights?.viewMessages)
-                throw new Error("The target is banned from this chat; restricting would let them back in. Unban them first (telegram-unban-user). Nothing was changed.");
-            const { untilDate, actual } = await this.editBannedForTerm(entity, inputUser, flags, seconds, `restrictUser in ${chatId}`);
+            const r = await this.editBannedForTerm(entity, inputUser, flags, seconds, deadline, refusal);
             return {
                 userId: user.id.toString(),
                 userName: [user.firstName, user.lastName].filter(Boolean).join(" ") || "Unknown",
                 username: user.username ?? undefined,
-                chatId: entity.id.toString(),
-                chatName: entity.title ?? "Unknown",
+                chatId: String(entity.id), chatName: entity.title ?? "Unknown",
                 denied: flags,
-                until: describeUntilDate(untilDate),
-                inGroup: actual === undefined ? undefined : this.isParticipantInGroup(actual),
-                replaced: before instanceof Api.ChannelParticipantBanned ? describeUntilDate(before.bannedRights?.untilDate) : undefined,
-                warning: this.bannedStateWarning(actual, flags, untilDate),
+                until: describeUntilDate(r.untilDate),
+                inGroup: r.actual === undefined ? undefined : this.isParticipantInGroup(r.actual),
+                replaced: r.before instanceof Api.ChannelParticipantBanned ? describeUntilDate(r.before.bannedRights?.untilDate) : undefined,
+                rewritten: r.rewritten,
+                warning: r.warning,
             };
         }
         catch (e) {
             throw explainRestrictError(e);
         }
     }
-    /** Telegram MCP Starter (M33): editBanned with the term counted from the actual send, then a read-back. */
-    async editBannedForTerm(channel, participant, flags, seconds, context) {
-        // The library would sleep through a short FLOOD_WAIT and resend a stale untilDate, which Telegram
-        // could take as "forever". Let the rate limiter do the waiting: it rebuilds the request.
-        const client = Object.create(this.client, { _floodSleepThreshold: { value: 0 } });
+    /** Telegram MCP Starter (M33): editBanned with the term counted from the actual send, a read-back, and one rewrite. */
+    async editBannedForTerm(channel, participant, flags, seconds, deadline, refusal) {
         let untilDate = 0;
-        await this.rateLimiter.execute(async () => {
-            untilDate = seconds === 0 ? 0 : Math.floor(Date.now() / 1000) + seconds;
-            const bannedRights = new Api.ChatBannedRights({ untilDate, ...Object.fromEntries(flags.map((flag) => [flag, true])) });
-            await client.invoke(new Api.channels.EditBanned({ channel, participant, bannedRights }));
-        }, context);
-        let actual;
+        const write = (isRewrite) => this.writeParticipant({
+            channel, participant, deadline,
+            refusal: (p, sent) => refusal(p, sent || isRewrite),
+            build: () => {
+                untilDate = seconds === 0 ? 0 : Math.floor(Date.now() / 1000) + seconds;
+                const bannedRights = new Api.ChatBannedRights({ untilDate, ...Object.fromEntries(flags.map((flag) => [flag, true])) });
+                return new Api.channels.EditBanned({ channel, participant, bannedRights });
+            },
+            isApplied: (p) => this.bannedStateWarning(p, flags, untilDate) === undefined,
+        });
+        let { before, actual } = await write(false);
+        let rewritten = false;
+        if (seconds > 0 && actual instanceof Api.ChannelParticipantBanned && isForever(actual.bannedRights?.untilDate)) {
+            // A late delivery made the term permanent: write it once more, then report whatever is stored.
+            try {
+                ({ actual } = await write(true));
+                rewritten = true;
+            }
+            catch {
+                // The warning below shows the permanent state that is really there.
+            }
+        }
+        const warning = this.bannedStateWarning(actual, flags, untilDate);
+        // Without a warning Telegram's own (possibly rounded) end time is the accurate one.
+        return { before, actual, rewritten, warning, untilDate: warning ? untilDate : actual.bannedRights.untilDate };
+    }
+    /**
+     * Telegram MCP Starter (M33): one participant change within `deadline`. The library would resend the same
+     * serialized request after a reconnect or a short FLOOD_WAIT, with a stale term and a stale idea of who
+     * the target is. So each send gets a timeout (on expiry teleproto cancels the request and never
+     * requeues it) and every attempt starts with a fresh look at the participant.
+     */
+    async writeParticipant({ channel, participant, deadline, refusal, build, isApplied }) {
+        const left = () => deadline - Date.now();
+        let before;
+        let sent = false;
+        let lastError;
+        for (let attempt = 0; attempt < 4 && left() > 6_000; attempt++) {
+            try {
+                await this.rateLimiter.waitForSlot();
+                const current = await this.readParticipant(channel, participant, deadline);
+                if (sent && isApplied(current))
+                    return { before, actual: current };
+                if (before === undefined)
+                    before = current;
+                const reason = refusal?.(current, sent);
+                if (reason)
+                    throw Object.assign(new Error(`${reason} ${sent ? "An earlier attempt was not confirmed: check the member list." : "Nothing was changed."}`), { final: true });
+                const request = build(current);
+                const timeout = Math.min(20_000, left() - 4_000);
+                if (timeout < 1_000)
+                    break;
+                sent = true;
+                await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 0, timeout });
+                let actual;
+                try {
+                    actual = await this.readParticipant(channel, participant, deadline);
+                }
+                catch {
+                    // The change is applied; a failed read-back is reported as a warning, not as a failure.
+                }
+                return { before, actual };
+            }
+            catch (e) {
+                if (e.final)
+                    throw e;
+                lastError = e;
+                const flood = extractFloodWaitSeconds(e, e?.errorMessage || e?.message || String(e));
+                if (flood === null && isDefiniteRefusal(e))
+                    throw e;
+                if (flood !== null && flood * 1000 > left() - 6_000)
+                    break;
+                await new Promise((r) => setTimeout(r, flood === null ? 500 : flood * 1000));
+            }
+        }
+        const reason = lastError ? ` Last error: ${lastError.errorMessage && lastError.errorMessage !== "FLOOD" ? lastError.errorMessage : lastError.message}` : "";
+        if (!sent)
+            throw new Error(`Telegram did not answer in time. Nothing was changed.${reason}`);
         try {
-            actual = await this.getParticipantOrNull(channel, participant);
+            const actual = await this.readParticipant(channel, participant, Math.max(deadline, Date.now() + 2_000));
+            if (isApplied(actual))
+                return { before, actual };
         }
         catch {
-            // The change is already applied; a failed read-back is reported, not thrown.
+            // Fall through to the honest "unknown".
         }
-        return { untilDate, actual };
+        throw new Error(`Telegram did not confirm the change in time: it may or may not have been applied. Check the member list before repeating.${reason}`);
     }
-    /** Telegram MCP Starter (M33): null — not a participant. */
-    async getParticipantOrNull(channel, participant) {
+    /** Telegram MCP Starter (M33): short read without flood sleep; null — not a participant. */
+    async readParticipant(channel, participant, deadline) {
+        const timeout = Math.max(1_000, Math.min(4_000, deadline - Date.now()));
         try {
-            return (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant }))).participant;
+            return (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant }), undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout })).participant;
         }
         catch (e) {
             if (/USER_NOT_PARTICIPANT/.test(e?.errorMessage ?? e?.message ?? ""))
                 return null;
             throw e;
         }
+    }
+    /**
+     * Telegram MCP Starter (M33): the chat for a change of members or admins. No guessing by a part of the title:
+     * an ID, @username, link, or a title that exactly one of the account's chats has.
+     */
+    async resolveChatExact(chatId) {
+        if (!this.client)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const isGroup = (e) => (e instanceof Api.Channel || e instanceof Api.Chat) && !e.migratedTo && !e.deactivated;
+        const markedId = (e) => `${e instanceof Api.Channel ? "-100" : "-"}${e.id}`;
+        const privateLink = chatId.trim().match(/^(?:https?:\/\/)?(?:t|telegram)\.me\/c\/(\d+)(?:\/|$)/i);
+        const text = privateLink ? `-100${privateLink[1]}` : chatId.trim();
+        const isId = /^-?\d+$/.test(text);
+        if (isId || /^(?:@|tg:\/\/|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.(?:me|dog)\/)/i.test(text)) {
+            const matches = (e) => isGroup(e) && (!isId || String(e.id) === text || markedId(e) === text);
+            let failure;
+            try {
+                const entity = await this.client.getEntity(text);
+                if (matches(entity))
+                    return entity;
+            }
+            catch (e) {
+                failure = e;
+            }
+            if (!isId)
+                throw new Error(`"${chatId}" is not a group or channel this account can manage. Nothing was changed.${failure ? ` (${failure.message})` : ""}`);
+            const found = (await this.client.getDialogs({ limit: 500 })).map((d) => d.entity).filter(matches);
+            if (found.length === 1)
+                return found[0];
+            throw new Error(`No single group or channel with ID ${text} among this account's chats. Nothing was changed. Use the -100… form of the ID or @username.`);
+        }
+        const query = text.toLowerCase();
+        const groups = (await this.client.getDialogs({ limit: 500 })).map((d) => d.entity).filter(isGroup);
+        const exact = groups.filter((e) => e.title?.trim().toLowerCase() === query);
+        if (query && exact.length === 1)
+            return exact[0];
+        const similar = exact.length > 1 ? exact : groups.filter((e) => query && e.title?.toLowerCase().includes(query));
+        const list = similar.slice(0, 10).map((e) => `\n  ${e.title} (${markedId(e)})`).join("");
+        throw new Error(`${exact.length > 1 ? `Several chats are titled "${text}"` : `No chat is titled exactly "${text}"`}. Nothing was changed. Use the ID, @username or a link.${list ? ` Similar:${list}` : ""}`);
     }
     isParticipantInGroup(p) {
         return p !== null && !(p instanceof Api.ChannelParticipantLeft) && !(p instanceof Api.ChannelParticipantBanned && (p.left || p.bannedRights?.viewMessages));
@@ -4372,18 +4509,17 @@ export class TelegramService {
         if (!rights)
             return "the change was accepted, but Telegram does not list this user as restricted";
         const missing = missingRestrictFlags(rights, flags);
-        const until = describeUntilDate(rights.untilDate);
         const problems = [
             ...(missing.length > 0 ? [`not denied: ${missing.join(", ")}`] : []),
             ...(rights.viewMessages && !flags.includes("viewMessages") ? ["the user is banned, not just restricted"] : []),
-            ...(until !== describeUntilDate(untilDate) ? [`actual end: ${until}`] : []),
+            ...(sameUntilDate(rights.untilDate, untilDate) ? [] : [`actual end: ${describeUntilDate(rights.untilDate)}`]),
         ];
         return problems.length > 0 ? `Telegram reports a different state — ${problems.join("; ")}` : undefined;
     }
     async unbanUser(chatId, userId) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
-        const entity = await this.resolveChat(chatId);
+        const entity = await this.resolveChatExact(chatId);
         const user = await this.client.getEntity(userId);
         if (!(user instanceof Api.User))
             throw new Error("Target is not a user");
@@ -4395,6 +4531,7 @@ export class TelegramService {
             participant: inputUser,
             bannedRights: new Api.ChatBannedRights({ untilDate: 0 }),
         }));
+        return { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
     }
     async editGroup(chatId, options) {
         if (!this.client)
@@ -4448,14 +4585,14 @@ export class TelegramService {
             throw new Error(NOT_CONNECTED_ERROR);
         // Telegram MCP Starter (M33): an explicit list of rights is checked before anything is sent.
         const chosen = options?.rights === undefined ? undefined : checkAdminRights(options.rights);
-        const entity = await this.resolveChat(chatId);
+        const deadline = moderationDeadline();
+        const entity = await this.resolveChatExact(chatId);
         if (!(entity instanceof Api.Channel))
             throw new Error("Set admin is only supported for supergroups and channels");
         const user = await this.client.getEntity(userId);
         if (!(user instanceof Api.User))
             throw new Error("Target is not a user");
         const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
-        const before = chosen ? await this.getParticipantOrNull(entity, inputUser) : undefined;
         const adminRights = new Api.ChatAdminRights(chosen ? Object.fromEntries(chosen.map((name) => [name, true])) : {
             changeInfo: true,
             postMessages: true,
@@ -4473,29 +4610,35 @@ export class TelegramService {
             editStories: true,
             deleteStories: true,
         });
+        const chat = { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
+        const build = (current) => new Api.channels.EditAdmin({
+            channel: entity,
+            userId: inputUser,
+            adminRights,
+            // With explicit rights an omitted title keeps the current one instead of erasing it.
+            rank: options?.title ?? current?.rank ?? "",
+        });
         try {
-            await this.client.invoke(new Api.channels.EditAdmin({
-                channel: entity,
-                userId: inputUser,
-                adminRights,
-                // With explicit rights an omitted title keeps the current one instead of erasing it.
-                rank: options?.title ?? before?.rank ?? "",
-            }));
+            if (!chosen) {
+                await this.client.invoke(build());
+                return chat;
+            }
+            const granted = (p) => grantedAdminRights(p?.adminRights);
+            const { before, actual } = await this.writeParticipant({
+                channel: entity, participant: inputUser, deadline, build,
+                isApplied: (p) => ADMIN_RIGHTS.every((name) => name === "other" || granted(p).includes(name) === chosen.includes(name)),
+            });
+            const missing = chosen.filter((name) => !granted(actual).includes(name));
+            return {
+                ...chat,
+                rights: actual === undefined ? undefined : granted(actual),
+                previous: before?.adminRights ? granted(before) : undefined,
+                warning: actual === undefined ? "the change was accepted, but the resulting rights could not be read back"
+                    : missing.length > 0 ? `Telegram did not grant: ${missing.join(", ")}` : undefined,
+            };
         }
         catch (e) {
             throw await this.explainSetAdminError(e, entity, grantedAdminRights(adminRights));
-        }
-        if (!chosen)
-            return undefined;
-        const previous = before?.adminRights ? grantedAdminRights(before.adminRights) : undefined;
-        try {
-            const after = await this.getParticipantOrNull(entity, inputUser);
-            const rights = grantedAdminRights(after?.adminRights);
-            const missing = chosen.filter((name) => !rights.includes(name));
-            return { rights, previous, warning: missing.length > 0 ? `Telegram did not grant: ${missing.join(", ")}` : undefined };
-        }
-        catch {
-            return { previous, warning: "the change was accepted, but the resulting rights could not be read back" };
         }
     }
     /** Telegram MCP Starter (M33): name the rights this account lacks; Telegram itself only says "not allowed". */
@@ -4505,7 +4648,7 @@ export class TelegramService {
             return error;
         let own;
         try {
-            own = (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant: new Api.InputPeerSelf() }))).participant;
+            own = await this.readParticipant(channel, new Api.InputPeerSelf(), Date.now() + 4_000);
         }
         catch {
             return error;
@@ -4527,7 +4670,7 @@ export class TelegramService {
     async removeAdmin(chatId, userId) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
-        const entity = await this.resolveChat(chatId);
+        const entity = await this.resolveChatExact(chatId);
         if (!(entity instanceof Api.Channel))
             throw new Error("Remove admin is only supported for supergroups and channels");
         const user = await this.client.getEntity(userId);
@@ -4540,6 +4683,7 @@ export class TelegramService {
             adminRights: new Api.ChatAdminRights({}),
             rank: "",
         }));
+        return { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
     }
     // ─── Chat settings & moderation ────────────────────────────────────────────
     async unblockUser(userId) {

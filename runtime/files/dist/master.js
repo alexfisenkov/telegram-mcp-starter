@@ -2,7 +2,7 @@ import { createServer } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { GlobalLock } from "./global-lock.js";
-import { encodeMessage, parseMessages, } from "./ipc-protocol.js";
+import { fromOwnerToolName, encodeMessage, parseMessages, } from "./ipc-protocol.js";
 import { releaseLock, releaseSocket, socketPath } from "./lock.js";
 import { fisStartDownloadsPrune, TelegramService } from "./telegram-client.js";
 import { registerTools } from "./tools/index.js";
@@ -226,7 +226,7 @@ function send(socket, msg) {
         socket.write(encodeMessage(msg));
 }
 async function handleToolRequest(socket, req, mcpServer, telegram, timeoutMs = TOOL_CALL_TIMEOUT_MS) {
-    const tool = mcpServer._registeredTools[req.tool];
+    const tool = mcpServer._registeredTools[fromOwnerToolName(req.tool)]; // Telegram MCP Starter (M33)
     const response = { type: "tool_response", id: req.id };
     if (!tool) {
         response.error = `Unknown tool: ${req.tool}`;

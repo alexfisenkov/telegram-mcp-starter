@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { connect } from "node:net";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { encodeMessage, parseMessages, } from "./ipc-protocol.js";
+import { encodeMessage, explainOwnerError, parseMessages, toOwnerToolName, } from "./ipc-protocol.js";
 import { socketPath } from "./lock.js";
 import { TelegramService } from "./telegram-client.js";
 import { registerTools } from "./tools/index.js";
@@ -108,7 +108,7 @@ export class IpcClient {
             clearTimeout(pending.timer);
             this.pending.delete(msg.id);
             if (msg.error)
-                pending.reject(new Error(msg.error));
+                pending.reject(new Error(explainOwnerError(pending.tool, msg.error))); // Telegram MCP Starter (M33)
             else
                 pending.resolve(msg.result);
             return;
@@ -159,7 +159,7 @@ export class IpcClient {
         return new Promise((resolve, reject) => {
             // Telegram MCP Starter (M8): таймер перезаводится на каждом прогрессе, иначе
             // многочасовая докачка упрётся в таймаут, хотя идёт полным ходом.
-            const entry = { resolve, reject, timer: null, onProgress };
+            const entry = { tool, resolve, reject, timer: null, onProgress };
             const arm = () => {
                 entry.timer = setTimeout(() => {
                     this.pending.delete(id);
@@ -186,7 +186,7 @@ export class IpcClient {
                 signal.addEventListener("abort", onAbort, { once: true });
             }
             this.pending.set(id, entry);
-            socket.write(encodeMessage({ type: "tool", id, tool, args }));
+            socket.write(encodeMessage({ type: "tool", id, tool: toOwnerToolName(tool, args), args })); // Telegram MCP Starter (M33)
         });
     }
     /** Request QR login flow from master. `onQr` fires for each QR URL frame (refreshes ~every 10s).

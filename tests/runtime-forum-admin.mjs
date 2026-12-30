@@ -22,6 +22,7 @@ function fixture({ forum = true, reply } = {}) {
   service.connected = true;
   service.rateLimiter = { async execute(operation) { return operation(); } };
   service.resolveChat = async (chat) => { assert.equal(chat, CHAT); return channel; };
+  service.resolveChatExact = service.resolveChat;
   service.resolvePeer = async (chat) => { calls.resolvePeer += 1; assert.equal(chat, CHAT); return resolvedPeer; };
   service.client = {
     async getInputEntity(value) { calls.inputEntity += 1; assert.equal(value, resolvedPeer); return inputPeer; },

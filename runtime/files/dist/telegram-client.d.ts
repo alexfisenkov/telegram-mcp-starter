@@ -28,6 +28,11 @@ export declare function completeTwoFactorLogin(client: SrpClient, password: stri
     message: string;
 }>;
 export type ChatEntity = Api.User | Api.Chat | Api.Channel | Api.TypeUser | Api.TypeChat;
+/** Telegram MCP Starter (M33): the real title and ID of the chat that was changed */
+type ModeratedChat = {
+    chatId: string;
+    chatName: string;
+};
 export declare class TelegramService {
     private client;
     private apiId;
@@ -620,9 +625,11 @@ export declare class TelegramService {
         invited: string[];
         failed: string[];
     }>;
-    kickUser(chatId: string, userId: string): Promise<void>;
-    banUser(chatId: string, userId: string, duration?: string): Promise<{
+    kickUser(chatId: string, userId: string): Promise<ModeratedChat>;
+    banUser(chatId: string, userId: string, duration?: string): Promise<ModeratedChat & {
         until: string;
+        replaced?: string;
+        rewritten?: boolean;
         warning?: string;
     }>;
     /** Telegram MCP Starter (M33) */
@@ -636,13 +643,16 @@ export declare class TelegramService {
         until: string;
         inGroup?: boolean;
         replaced?: string;
+        rewritten: boolean;
         warning?: string;
     }>;
     private editBannedForTerm;
-    private getParticipantOrNull;
+    private writeParticipant;
+    private readParticipant;
+    private resolveChatExact;
     private isParticipantInGroup;
     private bannedStateWarning;
-    unbanUser(chatId: string, userId: string): Promise<void>;
+    unbanUser(chatId: string, userId: string): Promise<ModeratedChat>;
     editGroup(chatId: string, options: {
         title?: string;
         description?: string;
@@ -652,13 +662,13 @@ export declare class TelegramService {
     setAdmin(chatId: string, userId: string, options?: {
         title?: string;
         rights?: string[];
-    }): Promise<{
+    }): Promise<ModeratedChat & {
         rights?: string[];
         previous?: string[];
         warning?: string;
-    } | undefined>;
+    }>;
     private explainSetAdminError;
-    removeAdmin(chatId: string, userId: string): Promise<void>;
+    removeAdmin(chatId: string, userId: string): Promise<ModeratedChat>;
     unblockUser(userId: string): Promise<void>;
     muteChat(chatId: string, muteUntil: number): Promise<void>;
     archiveChat(chatId: string, archive: boolean): Promise<void>;
