@@ -858,6 +858,7 @@ export class TelegramService {
         this.connected = false;
         this.client = null;
         this.entityCache.clear();
+        this.forgetExactChats(); // Telegram MCP Starter (M33)
         if (!dead)
             return;
         // Telegram MCP Starter (A11): печать + потолок 10 с вместо голого destroy().
@@ -1370,6 +1371,7 @@ export class TelegramService {
                 this.client = client;
                 this.connected = true;
                 this.entityCache.clear();
+                this.forgetExactChats(); // Telegram MCP Starter (M33)
                 // Telegram MCP Starter (A7): успешный ручной вход снимает липкий флаг «сессия мертва»
                 // и бэкофф — иначе после отзыва демон остался бы парализован навсегда.
                 this.sessionDead = false;
@@ -4266,10 +4268,9 @@ export class TelegramService {
         return { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
     }
     // Telegram MCP Starter (M33): optional `duration`; without it the ban is permanent and sent exactly as before.
-    async banUser(chatId, userId, duration) {
+    async banUser(chatId, userId, duration, deadline = moderationDeadline()) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
-        const deadline = moderationDeadline();
         const seconds = duration === undefined ? 0 : parseRestrictDuration(duration);
         const entity = await this.resolveChatExact(chatId);
         const user = await this.client.getEntity(userId);
@@ -4314,10 +4315,9 @@ export class TelegramService {
      * Telegram MCP Starter (M33): restrict one member of a supergroup. They stay in the group and keep
      * reading (viewMessages is never set). Lifted by unbanUser, which does not remove a member.
      */
-    async restrictUser(chatId, userId, duration, deny) {
+    async restrictUser(chatId, userId, duration, deny, deadline = moderationDeadline()) {
         if (!this.client || !this.connected)
             throw new Error(NOT_CONNECTED_ERROR);
-        const deadline = moderationDeadline();
         const seconds = parseRestrictDuration(duration);
         const flags = expandRestrictFlags(deny);
         const entity = await this.resolveChatExact(chatId);
@@ -4397,12 +4397,13 @@ export class TelegramService {
         let sent = false;
         let lastError;
         for (let attempt = 0; attempt < 4 && left() > 6_000; attempt++) {
+            const sentBefore = sent;
             try {
                 await this.rateLimiter.waitForSlot();
                 const current = await this.readParticipant(channel, participant, deadline);
                 if (sent && isApplied(current))
                     return { before, actual: current };
-                if (before === undefined)
+                if (!sent)
                     before = current;
                 const reason = refusal?.(current, sent);
                 if (reason)
@@ -4429,6 +4430,8 @@ export class TelegramService {
                 const flood = extractFloodWaitSeconds(e, e?.errorMessage || e?.message || String(e));
                 if (flood === null && isDefiniteRefusal(e))
                     throw e;
+                if (flood !== null)
+                    sent = sentBefore; // A definite refusal: this attempt changed nothing.
                 if (flood !== null && flood * 1000 > left() - 6_000)
                     break;
                 await new Promise((r) => setTimeout(r, flood === null ? 500 : flood * 1000));
@@ -4436,7 +4439,7 @@ export class TelegramService {
         }
         const reason = lastError ? ` Last error: ${lastError.errorMessage && lastError.errorMessage !== "FLOOD" ? lastError.errorMessage : lastError.message}` : "";
         if (!sent)
-            throw new Error(`Telegram did not answer in time. Nothing was changed.${reason}`);
+            throw new Error(`Not enough time left to change this safely within the call. Nothing was changed; try again.${reason}`);
         try {
             const actual = await this.readParticipant(channel, participant, Math.max(deadline, Date.now() + 2_000));
             if (isApplied(actual))
@@ -4464,6 +4467,32 @@ export class TelegramService {
      * an ID, @username, link, or a title that exactly one of the account's chats has.
      */
     async resolveChatExact(chatId) {
+        // Remembered by ID, @username and link only; an hour bounds a stale title or a username that moved.
+        const known = this.exactChats?.get(chatId.trim());
+        if (known && known.until > Date.now())
+            return known.entity;
+        const { entity, cacheable } = await this.findChatExact(chatId);
+        if (cacheable)
+            (this.exactChats ??= new Map()).set(chatId.trim(), { entity, until: Date.now() + 3_600_000 });
+        return entity;
+    }
+    forgetExactChats() {
+        this.exactChats?.clear();
+        this.recentDialogs = undefined;
+    }
+    /** Groups from the dialog list, kept for a minute; a miss in a kept list is checked against a fresh one. */
+    async findDialogGroups(matches) {
+        const kept = this.recentDialogs;
+        if (kept && kept.until > Date.now()) {
+            const found = kept.entities.filter(matches);
+            if (found.length > 0)
+                return found;
+        }
+        const entities = (await this.client.getDialogs({ limit: 500 })).map((d) => d.entity);
+        this.recentDialogs = { entities, until: Date.now() + 60_000 };
+        return entities.filter(matches);
+    }
+    async findChatExact(chatId) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
         const isGroup = (e) => (e instanceof Api.Channel || e instanceof Api.Chat) && !e.migratedTo && !e.deactivated;
@@ -4477,24 +4506,23 @@ export class TelegramService {
             try {
                 const entity = await this.client.getEntity(text);
                 if (matches(entity))
-                    return entity;
+                    return { entity, cacheable: true };
             }
             catch (e) {
                 failure = e;
             }
             if (!isId)
                 throw new Error(`"${chatId}" is not a group or channel this account can manage. Nothing was changed.${failure ? ` (${failure.message})` : ""}`);
-            const found = (await this.client.getDialogs({ limit: 500 })).map((d) => d.entity).filter(matches);
+            const found = await this.findDialogGroups(matches);
             if (found.length === 1)
-                return found[0];
+                return { entity: found[0], cacheable: true };
             throw new Error(`No single group or channel with ID ${text} among this account's chats. Nothing was changed. Use the -100… form of the ID or @username.`);
         }
         const query = text.toLowerCase();
-        const groups = (await this.client.getDialogs({ limit: 500 })).map((d) => d.entity).filter(isGroup);
-        const exact = groups.filter((e) => e.title?.trim().toLowerCase() === query);
-        if (query && exact.length === 1)
-            return exact[0];
-        const similar = exact.length > 1 ? exact : groups.filter((e) => query && e.title?.toLowerCase().includes(query));
+        const exact = await this.findDialogGroups((e) => isGroup(e) && query !== "" && e.title?.trim().toLowerCase() === query);
+        if (exact.length === 1)
+            return { entity: exact[0], cacheable: false };
+        const similar = exact.length > 1 ? exact : this.recentDialogs.entities.filter((e) => isGroup(e) && query !== "" && e.title?.toLowerCase().includes(query));
         const list = similar.slice(0, 10).map((e) => `\n  ${e.title} (${markedId(e)})`).join("");
         throw new Error(`${exact.length > 1 ? `Several chats are titled "${text}"` : `No chat is titled exactly "${text}"`}. Nothing was changed. Use the ID, @username or a link.${list ? ` Similar:${list}` : ""}`);
     }
@@ -4580,12 +4608,11 @@ export class TelegramService {
             throw new Error("Target is not a group or channel");
         }
     }
-    async setAdmin(chatId, userId, options) {
+    async setAdmin(chatId, userId, options, deadline = moderationDeadline()) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
         // Telegram MCP Starter (M33): an explicit list of rights is checked before anything is sent.
         const chosen = options?.rights === undefined ? undefined : checkAdminRights(options.rights);
-        const deadline = moderationDeadline();
         const entity = await this.resolveChatExact(chatId);
         if (!(entity instanceof Api.Channel))
             throw new Error("Set admin is only supported for supergroups and channels");
@@ -4611,13 +4638,12 @@ export class TelegramService {
             deleteStories: true,
         });
         const chat = { chatId: String(entity.id), chatName: entity.title ?? "Unknown" };
-        const build = (current) => new Api.channels.EditAdmin({
-            channel: entity,
-            userId: inputUser,
-            adminRights,
+        let rank;
+        const build = (current) => {
             // With explicit rights an omitted title keeps the current one instead of erasing it.
-            rank: options?.title ?? current?.rank ?? "",
-        });
+            rank = options?.title ?? current?.rank ?? "";
+            return new Api.channels.EditAdmin({ channel: entity, userId: inputUser, adminRights, rank });
+        };
         try {
             if (!chosen) {
                 await this.client.invoke(build());
@@ -4626,7 +4652,7 @@ export class TelegramService {
             const granted = (p) => grantedAdminRights(p?.adminRights);
             const { before, actual } = await this.writeParticipant({
                 channel: entity, participant: inputUser, deadline, build,
-                isApplied: (p) => ADMIN_RIGHTS.every((name) => name === "other" || granted(p).includes(name) === chosen.includes(name)),
+                isApplied: (p) => (p?.rank ?? "") === rank && ADMIN_RIGHTS.every((name) => name === "other" || granted(p).includes(name) === chosen.includes(name)),
             });
             const missing = chosen.filter((name) => !granted(actual).includes(name));
             return {

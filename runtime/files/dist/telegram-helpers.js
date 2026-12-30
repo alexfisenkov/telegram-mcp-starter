@@ -441,11 +441,15 @@ export function isForever(untilDate) {
 export function sameUntilDate(a, b) {
     return isForever(a) || isForever(b) ? isForever(a) === isForever(b) : Math.abs(a - b) <= UNTIL_TOLERANCE_SECONDS;
 }
-/** When a moderation call must be over: before the owner's own ceiling and a typical 60 s MCP client timeout. */
-export function moderationDeadline() {
+/**
+ * When a moderation call must be over: before the owner's own ceiling, a typical 60 s MCP client timeout and
+ * the moment the IPC client stops waiting (same machine, same clock), which includes time spent in the queue.
+ */
+export function moderationDeadline(clientDeadline) {
     const ipc = Number(process.env.MCP_TELEGRAM_IPC_TIMEOUT_MS);
     const ceiling = Math.max(28_000, (Number.isFinite(ipc) && ipc > 0 ? ipc : 30_000) - 2_000);
-    return Date.now() + Math.min(ceiling - 3_000, 50_000);
+    const own = Date.now() + Math.min(ceiling - 3_000, 50_000);
+    return Number.isFinite(clientDeadline) ? Math.min(own, clientDeadline - 3_000) : own;
 }
 /** Telegram answered "no". Anything else (timeout, dropped link, 5xx) leaves the outcome unknown. */
 export function isDefiniteRefusal(error) {

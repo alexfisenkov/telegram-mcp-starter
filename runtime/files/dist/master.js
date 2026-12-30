@@ -243,6 +243,7 @@ async function handleToolRequest(socket, req, mcpServer, telegram, timeoutMs = T
             // у SDK это 60 с, к нашему IPC-таймауту он отношения не имеет.
             const fisTimer = {};
             const fisExtra = {
+                deadline: req.deadline, // Telegram MCP Starter (M33): when the client stops waiting; absent from older clients
                 sendProgress: (progress, total) => {
                     fisTimer.rearm?.();
                     send(socket, { type: "tool_progress", id: req.id, progress, total });

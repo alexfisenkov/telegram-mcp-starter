@@ -626,14 +626,14 @@ export declare class TelegramService {
         failed: string[];
     }>;
     kickUser(chatId: string, userId: string): Promise<ModeratedChat>;
-    banUser(chatId: string, userId: string, duration?: string): Promise<ModeratedChat & {
+    banUser(chatId: string, userId: string, duration?: string, deadline?: number): Promise<ModeratedChat & {
         until: string;
         replaced?: string;
         rewritten?: boolean;
         warning?: string;
     }>;
     /** Telegram MCP Starter (M33) */
-    restrictUser(chatId: string, userId: string, duration: string, deny?: string[]): Promise<{
+    restrictUser(chatId: string, userId: string, duration: string, deny?: string[], deadline?: number): Promise<{
         userId: string;
         userName: string;
         username?: string;
@@ -650,6 +650,9 @@ export declare class TelegramService {
     private writeParticipant;
     private readParticipant;
     private resolveChatExact;
+    private forgetExactChats;
+    private findDialogGroups;
+    private findChatExact;
     private isParticipantInGroup;
     private bannedStateWarning;
     unbanUser(chatId: string, userId: string): Promise<ModeratedChat>;
@@ -662,7 +665,7 @@ export declare class TelegramService {
     setAdmin(chatId: string, userId: string, options?: {
         title?: string;
         rights?: string[];
-    }): Promise<ModeratedChat & {
+    }, deadline?: number): Promise<ModeratedChat & {
         rights?: string[];
         previous?: string[];
         warning?: string;

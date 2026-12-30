@@ -44,16 +44,16 @@ const now = () => Math.floor(Date.now() / 1000);
 
 /** The fake server keeps one participant; editBanned replaces it the way Telegram does. */
 function fixture({ entity = supergroup, participant = member, dialogs = [], onEdit, onRead } = {}) {
-  const state = { participant, edits: [], reads: 0, options: [] };
+  const state = { participant, edits: [], reads: 0, options: [], lookups: 0, dialogReads: 0 };
   const service = Object.create(TelegramService.prototype);
   service.connected = true;
   service.entityCache = new Map();
   service.rateLimiter = new RateLimiter({ maxRequestsPerSecond: 1000 });
   service.ensureConnected = async () => true;
   service.client = {
-    async getDialogs() { return dialogs.map((e) => ({ entity: e, title: e.title })); },
+    async getDialogs() { state.dialogReads += 1; return dialogs.map((e) => ({ entity: e, title: e.title })); },
     async getEntity(id) {
-      if (id === CHAT) return entity;
+      if (id === CHAT) { state.lookups += 1; return entity; }
       if (id !== USER) throw new Error(`Could not find the input entity for ${id}`);
       return new Api.User({ id: 7n, accessHash: 3n, firstName: 'Synthetic', username: 'synthetic_user' });
     },
@@ -76,9 +76,9 @@ function fixture({ entity = supergroup, participant = member, dialogs = [], onEd
   };
   const tools = new Map();
   registerChatTools({ registerTool: (name, config, handler) => tools.set(name, { config, handler }) }, service);
-  const call = async (name, args) => {
+  const call = async (name, args, extra = {}) => {
     const { config, handler } = tools.get(name);
-    const result = await handler(z.object(config.inputSchema).parse({ chatId: CHAT, ...args }), {});
+    const result = await handler(z.object(config.inputSchema).parse({ chatId: CHAT, ...args }), extra);
     return { text: result.content[0].text, isError: result.isError === true };
   };
   return { state, call, service, tools };
@@ -344,6 +344,11 @@ test('IPC: an owner from before the update refuses new parameters instead of dro
   registerChatTools(mcp, f.service);
   assert.equal(Object.keys(mcp._registeredTools).some((name) => name.includes('#')), false);
   await run((socket) => handleClient(socket, mcp, f.service), async (ipc) => {
+    // The client's own patience reaches the owner: a client that waits 5 s gets a refusal, not a late write.
+    ipc.callTimeoutMs = 5_000;
+    const late = await ipc.call('telegram-ban-user', { chatId: CHAT, userId: USER, duration: '1h' });
+    assert.match(late.content[0].text, /Not enough time left/u); assert.equal(f.state.edits.length, 0);
+    ipc.callTimeoutMs = 30_000;
     const result = await ipc.call('telegram-ban-user', { chatId: CHAT, userId: USER, duration: '1h' });
     assert.match(result.content[0].text, / until /u);
     assert.ok(f.state.edits[0].bannedRights.untilDate > now());
@@ -370,4 +375,57 @@ test('teleproto: a timed-out request is cancelled and never requeued after a rec
     sender.queue.requeue(batch);
     assert.equal(sender.queue.requests.length, options ? 0 : 1, options ? 'cancelled' : 'without a timeout the stale request goes out again');
   }
+});
+
+test('the chat is remembered by ID and @username, dialogs for a minute, titles are always matched again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const team = new Api.Channel({ ...common, id: 100n, accessHash: 4n, megagroup: true, title: 'Team' });
+  const dialogs = [team];
+  const { state, service } = fixture({ dialogs });
+  for (let i = 0; i < 3; i += 1) assert.equal(await service.resolveChatExact(CHAT), supergroup);
+  assert.equal(state.lookups, 1, 'contacts.ResolveUsername once');
+  for (let i = 0; i < 3; i += 1) assert.equal(await service.resolveChatExact('-100100'), team);
+  for (let i = 0; i < 3; i += 1) assert.equal(await service.resolveChatExact('Team'), team);
+  assert.equal(state.dialogReads, 1);
+  // A miss in the kept list is checked against a fresh one: a chat created a moment ago is found.
+  const fresh = new Api.Channel({ ...common, id: 101n, accessHash: 4n, megagroup: true, title: 'Fresh' });
+  dialogs.push(fresh);
+  assert.equal(await service.resolveChatExact('Fresh'), fresh); assert.equal(state.dialogReads, 2);
+  // Not weaker: a loose match remembered by the reading tools is not used, and a twin is noticed.
+  service.entityCache.set('Tea', team);
+  await assert.rejects(service.resolveChatExact('Tea'), /exactly "Tea"/u);
+  dialogs.push(new Api.Channel({ ...common, id: 102n, accessHash: 4n, megagroup: true, title: 'Team' }));
+  t.mock.timers.tick(61_000);
+  await assert.rejects(service.resolveChatExact('Team'), /Several chats/u);
+  t.mock.timers.tick(3_600_000);
+  await service.resolveChatExact(CHAT); assert.equal(state.lookups, 2);
+  service.forgetExactChats();
+  await service.resolveChatExact(CHAT); assert.equal(state.lookups, 3, 'another session starts clean');
+});
+
+test('the time budget starts with the call: no write once the client is about to stop waiting', async () => {
+  for (const name of ['telegram-restrict-user', 'telegram-ban-user']) {
+    const late = fixture();
+    const { text, isError } = await late.call(name, { userId: USER, duration: '1h' }, { deadline: Date.now() + 5_000 });
+    assert.equal(isError, true); assert.match(text, /Not enough time left.*Nothing was changed/u); assert.equal(late.state.edits.length, 0);
+    const inTime = fixture();
+    assert.equal((await inTime.call(name, { userId: USER, duration: '1h' }, { deadline: Date.now() + 30_000 })).isError, false);
+  }
+  // A slow connection check is a part of the call too.
+  const { state, call, service } = fixture();
+  const realNow = Date.now;
+  service.ensureConnected = async () => { Date.now = () => realNow() + 24_000; return true; };
+  try { assert.match((await call('telegram-restrict-user', { userId: USER, duration: '1h' })).text, /Not enough time left/u); }
+  finally { Date.now = realNow; }
+  assert.equal(state.edits.length, 0);
+});
+
+test('FLOOD_WAIT on a write is a definite refusal, not an unconfirmed one', async () => {
+  const long = fixture({ onEdit: () => { throw rpcError('FLOOD_WAIT_120'); } });
+  const { text } = await long.call('telegram-restrict-user', { userId: USER, duration: '1h' });
+  assert.match(text, /Nothing was changed.*FLOOD_WAIT_120/u); assert.doesNotMatch(text, /may or may not/u);
+  // Another admin bans the user forever while we wait: the timed ban must not replace it.
+  const raced = fixture({ onEdit: (_r, s) => { if (s.edits.length === 1) { s.participant = banned({ viewMessages: true }); throw rpcError('FLOOD_WAIT_1'); } } });
+  const ban = await raced.call('telegram-ban-user', { userId: USER, duration: '1h' });
+  assert.equal(ban.isError, true); assert.match(ban.text, /already banned forever.*Nothing was changed/u); assert.equal(raced.state.edits.length, 1);
 });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ADMIN_RIGHTS, RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
+import { ADMIN_RIGHTS, moderationDeadline, RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { DESTRUCTIVE, fail, ok, READ_ONLY, requireConnection, sanitize, WRITE } from "./shared.js";
 // Telegram MCP Starter (M33): what was really changed, whatever form of the chat was passed in.
 const chatLine = (chat) => `Chat: ${chat.chatName} (${chat.chatId})`;
@@ -250,12 +250,13 @@ export function registerChatTools(server, telegram) {
                 .describe('Ban length: "30m", "2h", "7d", "1d 12h" (1 minute to 365 days) or "forever". Omit for a permanent ban. A user already banned forever is refused: unban first. When it ends the user may rejoin but is not re-added'),
         },
         annotations: WRITE,
-    }, async ({ chatId, userId, duration }) => {
+    }, async ({ chatId, userId, duration }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline); // Telegram MCP Starter (M33): counted before the connection check
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            const result = await telegram.banUser(chatId, userId, duration);
+            const result = await telegram.banUser(chatId, userId, duration, deadline);
             const term = duration === undefined ? "" : result.until === "forever" ? " forever" : ` until ${result.until} (UTC)`;
             return ok([
                 `Banned ${userId} from ${chatId}${term}`,
@@ -283,12 +284,13 @@ export function registerChatTools(server, telegram) {
                 .describe("What to deny. Default: sendMessages = all messages and media. sendPlain = text only, sendMedia = all photos, videos, audio, voice and files. Reactions are denied only if sendReactions is listed"),
         },
         annotations: WRITE,
-    }, async ({ chatId, userId, duration, deny }) => {
+    }, async ({ chatId, userId, duration, deny }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline); // Telegram MCP Starter (M33): counted before the connection check
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            const r = await telegram.restrictUser(chatId, userId, duration, deny);
+            const r = await telegram.restrictUser(chatId, userId, duration, deny, deadline);
             const lines = [
                 `Restricted: ${r.userName}${r.username ? ` (@${r.username})` : ""} (${r.userId})`,
                 chatLine(r),
@@ -359,12 +361,13 @@ export function registerChatTools(server, telegram) {
                 .describe('Exact set of rights to grant, e.g. ["deleteMessages"]. addAdmins and anonymous are granted only if listed here'),
         },
         annotations: WRITE,
-    }, async ({ chatId, userId, title, rights }) => {
+    }, async ({ chatId, userId, title, rights }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline); // Telegram MCP Starter (M33): counted before the connection check
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            const result = await telegram.setAdmin(chatId, userId, { title, ...(rights && { rights }) });
+            const result = await telegram.setAdmin(chatId, userId, { title, ...(rights && { rights }) }, deadline);
             return ok([
                 `Promoted ${userId} to admin in ${chatId}${title ? ` (${title})` : ""}`,
                 chatLine(result),

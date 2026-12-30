@@ -13,31 +13,31 @@
       "path": "dist/telegram-client.js",
       "source": "upstream-postimage",
       "preimageSha256": "0f327c726a8b9030c63f3632be6b13529d5f64d5e1c2959744d5a93bca495ded",
-      "postimageSha256": "c2075bdd00dc8acc76a0c5eb98eeae4eb90182b5c3a22332b565586dc5cbcf54"
+      "postimageSha256": "63ecaefff65b3f520d3c1dee3d405eee00dfff883c626bfb825b431d1568b7ce"
     },
     {
       "path": "dist/telegram-helpers.js",
       "source": "upstream-postimage",
       "preimageSha256": "57817cb62d968c845b6df423bb67520e9223ac48e25bac9e95205deba48c1636",
-      "postimageSha256": "a304ca797cb8b8ef550c97bedd5cdf0e953c1781758c85c1a789f499088429ee"
+      "postimageSha256": "6aedaed0d9a0696c77da9572a4d23e38f05ea327daaf771dc2362faa15adf821"
     },
     {
       "path": "dist/telegram-client.d.ts",
       "source": "upstream-postimage",
       "preimageSha256": "452287a02d5498e2c2f29d5e250ee29c6f4e08c2a77e3fc9849ffb68fae06a48",
-      "postimageSha256": "f696428cc0b90aac56fb7182264bed9b1f0e76255e478bd7d1bdeabbd3f375ae"
+      "postimageSha256": "937d14a0aa69a3797a095daceae7e1bc4ebaa3251933155f2f89db2876c9b251"
     },
     {
       "path": "dist/master.js",
       "source": "upstream-postimage",
       "preimageSha256": "8c9f146e4d62d5d3cd7091c9dc8645b7b69752cb4e5ac0e2e48288cea18dbbe7",
-      "postimageSha256": "e10a5607f4c3f79c72747f07b9cf6a4ecc009643af569bae7c29c24720c0c23a"
+      "postimageSha256": "d23ce37333b3e61d2ad54bde7057e0251ceb688f7a1ac054a287569f0e580980"
     },
     {
       "path": "dist/client.js",
       "source": "upstream-postimage",
       "preimageSha256": "21816c20794816a5850ff649def69cd58f413b722620f610a22fd4e2a86d6f9a",
-      "postimageSha256": "66e92785d3abbc0f8bcaabd375f39273e1886f679e2c3be3b1ab07282e4ed9a9"
+      "postimageSha256": "f837aebd46e62b0108430ef6822696194115af10ba52de1b5bcda16e1f6f67fa"
     },
     {
       "path": "dist/tools/messages.js",
@@ -79,7 +79,7 @@
       "path": "dist/tools/chats.js",
       "source": "upstream-postimage",
       "preimageSha256": "d853740241509f7c2964b261fd9f207d329dddb6e760b0d90982a1591bd9e503",
-      "postimageSha256": "8b8c1691fc01953420dd509574bb3262ef09127b7711b4bf548b1a38cdf2f810"
+      "postimageSha256": "49a0701fa16ab389143a63c156a2cd22a93628e7fa1296fa40c223fbe4df6b5e"
     },
     {
       "path": "dist/tools/account.js",

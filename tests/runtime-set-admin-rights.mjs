@@ -157,3 +157,9 @@ test('remove-admin names the real chat', async () => {
   const { service } = fixture({ target: admin(['banUsers']), own: creator });
   assert.deepEqual(await service.removeAdmin(CHAT, USER), { chatId: '9', chatName: 'Synthetic' });
 });
+
+test('a lost change of the title alone is repeated, not taken for applied', async () => {
+  const f = fixture({ target: admin(['deleteMessages'], { rank: 'Old' }), onEdit: (s) => { if (s.edits.length === 1) throw Object.assign(new Error('RPC timed out after 20000ms'), { name: 'TimeoutError' }); } });
+  assert.equal((await f.call({ rights: ['deleteMessages'], title: 'New' })).isError, false);
+  assert.equal(f.state.edits.length, 2); assert.equal(f.state.target.rank, 'New');
+});
