@@ -1,9 +1,19 @@
 import { z } from "zod";
 import { ADMIN_RIGHTS, moderationDeadline, RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
+import { CHAT_PERMISSION_PARTS, describeDenied } from "../telegram-helpers.js"; // Telegram MCP Starter (M34)
 import { DESTRUCTIVE, fail, ok, READ_ONLY, requireConnection, sanitize, WRITE } from "./shared.js";
 // Telegram MCP Starter (M33): what was really changed, whatever form of the chat was passed in.
 const chatLine = (chat) => `Chat: ${chat.chatName} (${chat.chatId})`;
 const REWRITTEN_NOTE = "Telegram first stored it as permanent; the term was written once more";
+// Telegram MCP Starter (M34)
+const EXACT_CHAT = "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)";
+const memberLine = (m) => `${m.name}${m.username ? ` (@${m.username})` : ""} (${m.id})${m.role !== "member" ? ` [${m.role}]` : ""}`;
+function membersPageLine({ members, total, offset, next, stopped, cut }) {
+    const shown = members.length > 0 ? `Shown: ${offset + 1}-${offset + members.length}` : "Shown: none";
+    const tail = next !== undefined ? `Next page: offset=${next}`
+        : cut ? "Telegram gives no more of this list, although it counts more; narrow it down with search or filter" : "End of the list";
+    return `Total: ${total}. ${shown}. ${stopped ? `Stopped early: ${stopped}. ` : ""}${tail}`;
+}
 export function registerChatTools(server, telegram) {
     server.registerTool("telegram-list-chats", {
         description: "List Telegram chats with unread counts, type indicators, and contact status",
@@ -85,17 +95,25 @@ export function registerChatTools(server, telegram) {
         }
     });
     server.registerTool("telegram-get-chat-members", {
-        description: "Get members of a Telegram group or channel",
+        description: "Get members of a Telegram group or channel. With only chatId and limit: the recently active ones, at most 200, no total. To list everyone, find someone by name, or see admins, bots, restricted or banned, pass offset (start with 0), search or filter: the answer then ends with the total and the offset of the next page",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
-            limit: z.number().default(50).describe("Number of members to return"),
+            limit: z.number().default(50).describe("Number of members to return (up to 200, or up to 1000 with offset, search or filter)"),
+            // Telegram MCP Starter (M34)
+            offset: z.number().int().min(0).optional().describe("How many members to skip: 0 for the first page, then the value from the previous answer"),
+            search: z.string().optional().describe("Part of a name or username"),
+            filter: z.enum(["all", "admins", "bots", "restricted", "banned"]).optional().describe("Default: all. restricted = still in the group with limited rights, banned = removed and blocked; both lists are visible to admins only"),
         },
         annotations: READ_ONLY,
-    }, async ({ chatId, limit }) => {
+    }, async ({ chatId, limit, offset, search, filter }) => {
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
+            if (offset !== undefined || search !== undefined || filter !== undefined) {
+                const page = await telegram.listChatMembers(chatId, { limit, offset, search, filter });
+                return ok(`${page.members.map(memberLine).join("\n") || "No members found"}\n\n${membersPageLine(page)}`);
+            }
             const members = await telegram.getChatMembers(chatId, limit);
             const text = members
                 .map((m) => {
@@ -104,6 +122,41 @@ export function registerChatTools(server, telegram) {
             })
                 .join("\n");
             return ok(text || "No members found");
+        }
+        catch (e) {
+            return fail(e);
+        }
+    });
+    // Telegram MCP Starter (M34)
+    server.registerTool("telegram-check-member", {
+        description: "Check one person in a group or channel: whether they are in it, their role, what they are denied, until when and by whom. Read-only",
+        inputSchema: {
+            chatId: z.string().describe(EXACT_CHAT),
+            userId: z.string().describe("User ID or @username"),
+        },
+        annotations: READ_ONLY,
+    }, async ({ chatId, userId }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline);
+        const err = await requireConnection(telegram);
+        if (err)
+            return fail(new Error(err));
+        try {
+            const m = await telegram.checkMember(chatId, userId, deadline);
+            const line = (label, value) => value === undefined ? [] : [`${label}: ${value}`];
+            return ok([
+                `User: ${m.name}${m.username ? ` (@${m.username})` : ""} (${m.id})${m.bot ? " [bot]" : ""}`,
+                chatLine(m),
+                `In the group: ${m.inGroup ? "yes" : "no"}`,
+                `Role: ${m.role}`,
+                ...line("Title", m.title),
+                ...line("Joined", m.joined),
+                ...line("Invited by", m.invitedBy),
+                ...(m.denied ? [`Denied: ${describeDenied(m.denied)}`] : []),
+                ...line("Until", m.until && m.until !== "forever" ? `${m.until} (UTC)` : m.until),
+                ...line("Limited by", m.limitedBy),
+                ...line("Admin rights", m.adminRights && (m.adminRights.join(", ") || "none")),
+                ...line("Promoted by", m.promotedBy),
+            ].join("\n"));
         }
         catch (e) {
             return fail(e);
@@ -482,12 +535,81 @@ export function registerChatTools(server, telegram) {
             return fail(e);
         }
     });
-    server.registerTool("telegram-set-chat-permissions", {
-        description: "Set the default permissions for all non-admin members of a group, supergroup, or channel. Omitted flags keep their current state; true = allowed, false = denied",
+    // Telegram MCP Starter (M34)
+    server.registerTool("telegram-get-chat-permissions", {
+        description: "Show the default permissions of all non-admin members of a group: what is allowed and what is denied. Names are the same as in telegram-set-chat-permissions. Read-only",
+        inputSchema: { chatId: z.string().describe(EXACT_CHAT) },
+        annotations: READ_ONLY,
+    }, async ({ chatId }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline);
+        const err = await requireConnection(telegram);
+        if (err)
+            return fail(new Error(err));
+        try {
+            const r = await telegram.getChatPermissions(chatId, deadline);
+            return ok([
+                chatLine(r),
+                `Allowed: ${CHAT_PERMISSION_PARTS.filter((flag) => !r.denied.includes(flag)).join(", ") || "nothing"}`,
+                `Denied: ${describeDenied(r.denied)}`,
+            ].join("\n"));
+        }
+        catch (e) {
+            return fail(e);
+        }
+    });
+    server.registerTool("telegram-delete-user-messages", {
+        description: "Delete ALL messages one person ever wrote in a supergroup, for everyone. IRREVERSIBLE. Without confirm it changes nothing and only shows the group, the person and the number of messages: show that to the user and get their consent first. Admins and the creator are refused. Does not remove or mute the person",
         inputSchema: {
-            chatId: z.string().describe("Chat ID or username"),
-            sendMessages: z.boolean().optional().describe("Allow sending text messages"),
-            sendMedia: z.boolean().optional().describe("Allow sending photos/videos/documents"),
+            chatId: z.string().describe(EXACT_CHAT),
+            userId: z.string().describe("User ID or @username; names are refused"),
+            confirm: z.boolean().default(false).describe("true: really delete. Omit for a preview"),
+            reactions: z.boolean().default(false).describe("Also delete all their reactions in this group"),
+        },
+        annotations: DESTRUCTIVE,
+    }, async ({ chatId, userId, confirm, reactions }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline);
+        const err = await requireConnection(telegram);
+        if (err)
+            return fail(new Error(err));
+        try {
+            const r = await telegram.deleteUserMessages(chatId, userId, { confirm: confirm === true, reactions: reactions === true }, deadline);
+            const person = `User: ${r.userName}${r.username ? ` (@${r.username})` : ""} (${r.userId})`;
+            const found = r.found === undefined ? `could not be counted (${r.countError})` : r.found;
+            if (r.preview)
+                return ok([
+                    "PREVIEW: nothing was deleted", person, chatLine(r), `Messages found: ${found}`,
+                    ...(r.reactions ? ["Reactions: would be deleted too; Telegram does not tell their number"] : []),
+                    "This cannot be undone. To delete, repeat the call with confirm: true",
+                ].join("\n"));
+            return ok([
+                `Deleted messages: ${r.isPartial ? `at least ${r.deleted} (one answer from Telegram was lost, so the number is incomplete)` : r.deleted}`, person, chatLine(r), `Still found: ${found}`,
+                ...(r.reactionsDeleted ? ["Reactions: deleted"] : []),
+                ...(r.warning ? [`Warning: ${r.warning}`] : []),
+                ...(r.found > 0 ? ["Warning: some messages are still found; the search may lag behind, check again in a minute"] : []),
+            ].join("\n"));
+        }
+        catch (e) {
+            return fail(e);
+        }
+    });
+    server.registerTool("telegram-set-chat-permissions", {
+        description: "Set the default permissions for all non-admin members of a group or supergroup. Omitted flags keep their current state; true = allowed, false = denied. The answer shows what was denied before and what is denied now. Without flags it only shows the current state",
+        inputSchema: {
+            chatId: z.string().describe(EXACT_CHAT),
+            sendMessages: z.boolean().optional().describe("true: allow text messages; media stays as it was. false: deny all messages and media"),
+            sendMedia: z.boolean().optional().describe("All files at once: photos, videos, video notes, audio, voice, documents"),
+            // Telegram MCP Starter (M34): separate kinds; opening one of them leaves the rest as it was.
+            sendPlain: z.boolean().optional().describe("Allow text only"),
+            sendPhotos: z.boolean().optional().describe("Allow photos"),
+            sendVideos: z.boolean().optional().describe("Allow videos"),
+            sendRoundvideos: z.boolean().optional().describe("Allow video notes (round videos)"),
+            sendAudios: z.boolean().optional().describe("Allow music and audio files"),
+            sendVoices: z.boolean().optional().describe("Allow voice messages"),
+            sendDocs: z.boolean().optional().describe("Allow documents"),
+            sendGames: z.boolean().optional().describe("Allow games"),
+            sendReactions: z.boolean().optional().describe("Allow reactions"),
+            manageTopics: z.boolean().optional().describe("Allow creating and editing forum topics"),
+            editRank: z.boolean().optional().describe("Allow members to edit their own tag"),
             sendStickers: z.boolean().optional().describe("Allow sending stickers"),
             sendGifs: z.boolean().optional().describe("Allow sending GIFs"),
             sendPolls: z.boolean().optional().describe("Allow sending polls"),
@@ -498,18 +620,30 @@ export function registerChatTools(server, telegram) {
             pinMessages: z.boolean().optional().describe("Allow pinning messages"),
         },
         annotations: DESTRUCTIVE,
-    }, async ({ chatId, ...permissions }) => {
+    }, async ({ chatId, ...permissions }, extra) => {
+        const deadline = moderationDeadline(extra?.deadline); // Telegram MCP Starter (M34)
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            await telegram.setChatPermissions(chatId, permissions);
             const changed = Object.entries(permissions)
                 .filter(([, v]) => v !== undefined)
                 .map(([k, v]) => `${k}=${v ? "allow" : "deny"}`);
-            return ok(changed.length > 0
-                ? `Updated default permissions for ${chatId}: ${changed.join(", ")}`
-                : `No permission changes for ${chatId}`);
+            // Telegram MCP Starter (M34): the first line is as before, the real state follows it.
+            if (changed.length === 0) {
+                const now = await telegram.getChatPermissions(chatId, deadline);
+                return ok(`No permission changes for ${chatId}\n${chatLine(now)}\nDenied now: ${describeDenied(now.denied)}`);
+            }
+            const r = await telegram.setChatPermissions(chatId, permissions, deadline);
+            const closed = permissions.sendMessages === true ? (r.now ?? []).filter((flag) => flag.startsWith("send") && flag !== "sendReactions") : [];
+            return ok([
+                r.unchanged ? `No permission changes for ${chatId}: already so (${changed.join(", ")})` : `Updated default permissions for ${chatId}: ${changed.join(", ")}`,
+                chatLine(r),
+                `Denied before: ${describeDenied(r.before)}`,
+                `Denied now: ${r.now ? describeDenied(r.now) : "unknown"}`,
+                ...(closed.length > 0 ? ["sendMessages=true opens text only; the kinds listed above are opened by their own names"] : []),
+                ...(r.warning ? [`Warning: ${r.warning}`] : []),
+            ].join("\n"));
         }
         catch (e) {
             return fail(e);

@@ -420,7 +420,12 @@ export declare class TelegramService {
             me: boolean;
         }[];
     }>>;
-    searchMessages(chatId: string, query: string, limit?: number, minDate?: number, maxDate?: number): Promise<Array<{
+    searchMessages(chatId: string, query: string | undefined, limit?: number, minDate?: number, maxDate?: number, by?: {
+        fromUser?: string;
+        topicId?: number;
+        pinned?: boolean;
+        offsetId?: number;
+    }): Promise<Array<{
         id: number;
         text: string;
         sender: string;
@@ -448,6 +453,46 @@ export declare class TelegramService {
         username?: string;
         role: string;
     }>>;
+    /** Telegram MCP Starter (M34) */
+    listChatMembers(chatId: string, options?: {
+        limit?: number;
+        offset?: number;
+        search?: string;
+        filter?: "all" | "admins" | "bots" | "restricted" | "banned";
+    }): Promise<{
+        members: Array<{
+            id: string;
+            name: string;
+            username?: string;
+            bot: boolean;
+            role: string;
+        }>;
+        total: number;
+        offset: number;
+        next?: number;
+        stopped?: string;
+        cut?: boolean;
+    }>;
+    /** Telegram MCP Starter (M34) */
+    checkMember(chatId: string, userId: string, deadline?: number): Promise<ModeratedChat & {
+        id: string;
+        name: string;
+        username?: string;
+        bot: boolean;
+        inGroup: boolean;
+        role: string;
+        joined?: string;
+        title?: string;
+        invitedBy?: string;
+        denied?: string[];
+        until?: string;
+        limitedBy?: string;
+        adminRights?: string[];
+        promotedBy?: string;
+    }>;
+    private basicGroupParticipants;
+    private describeMember;
+    private serviceEvent;
     getMyRole(chatId: string): Promise<{
         role: string;
         chatId: string;
@@ -648,7 +693,11 @@ export declare class TelegramService {
     }>;
     private editBannedForTerm;
     private writeParticipant;
+    private writeChecked;
     private readParticipant;
+    private requestParticipant;
+    private resolveUserExact;
+    private readChat;
     private resolveChatExact;
     private forgetExactChats;
     private reloadChat;
@@ -686,7 +735,35 @@ export declare class TelegramService {
         action: string;
         details: string;
     }>>;
-    setChatPermissions(chatId: string, permissions: ChatPermissions): Promise<void>;
+    private readDefaultRights;
+    /** Telegram MCP Starter (M34) */
+    getChatPermissions(chatId: string, deadline?: number): Promise<ModeratedChat & {
+        denied: string[];
+    }>;
+    setChatPermissions(chatId: string, permissions: Record<string, boolean | undefined>, deadline?: number): Promise<ModeratedChat & {
+        before: string[];
+        now?: string[];
+        unchanged: boolean;
+        warning?: string;
+    }>;
+    /** Telegram MCP Starter (M34) */
+    deleteUserMessages(chatId: string, userId: string, options?: {
+        confirm?: boolean;
+        reactions?: boolean;
+    }, deadline?: number): Promise<ModeratedChat & {
+        userId: string;
+        userName: string;
+        username?: string;
+        preview: boolean;
+        reactions: boolean;
+        found?: number;
+        countError?: string;
+        deleted?: number;
+        isPartial?: boolean;
+        reactionsDeleted?: boolean;
+        warning?: string;
+    }>;
+    private countUserMessages;
     setSlowMode(chatId: string, seconds: number): Promise<void>;
     toggleChannelSignatures(chatId: string, enabled: boolean): Promise<void>;
     toggleAntiSpam(chatId: string, enabled: boolean): Promise<void>;

@@ -1,4 +1,4 @@
-# Все инструменты по категориям (184 по умолчанию + 13 опциональных)
+# Все инструменты по категориям (187 по умолчанию + 13 опциональных)
 
 Полный справочник того, что Claude может делать в вашем Telegram после подключения. Названия инструментов приведены для понимания — **запоминать их не нужно**: пишете Claude обычным языком («перешли это сообщение Ивану»), он сам выбирает инструмент.
 
@@ -15,6 +15,10 @@
 
 ## Чтение и поиск
 `telegram-list-chats`, `telegram-read-messages`, `telegram-search-messages` (по чату), `telegram-search-global` (по всем чатам сразу), `telegram-search-chats`, `telegram-get-unread`, `telegram-get-unread-mentions`, `telegram-get-unread-reactions`, `telegram-mark-as-read`, `telegram-get-replies`, `telegram-get-saved-dialogs` (Избранное)
+
+`telegram-search-messages` ищет не только по тексту: `fromUser` — автор (ID, `@username` или `me`), `topicId` — тема форума, `pinned: true` — закреплённые. Условия складываются, `query` тогда можно не указывать. Продолжить поиск — `offsetId` из ответа.
+
+Служебные сообщения при чтении и поиске подписаны: `[event: joined]`, `[event: left]`, `[event: removed …]`, `[event: pinned #12]`; с `raw: true` это поле `event`.
 
 ## Черновики
 `telegram-save-draft`, `telegram-get-drafts`, `telegram-clear-drafts`
@@ -42,7 +46,7 @@
 `telegram-send-sticker`, `telegram-get-installed-stickers`, `telegram-get-recent-stickers`, `telegram-get-sticker-set`, `telegram-search-sticker-sets`
 
 ## Группы и каналы — управление
-`telegram-create-group`, `telegram-edit-group`, `telegram-invite-to-group`, `telegram-join-chat`, `telegram-leave-group`, `telegram-kick-user`, `telegram-ban-user`, `telegram-restrict-user`, `telegram-unban-user`, `telegram-set-admin`, `telegram-remove-admin`, `telegram-get-my-role`, `telegram-set-chat-permissions`, `telegram-set-slow-mode`, `telegram-get-admin-log`, `telegram-approve-join-request`, `telegram-toggle-channel-signatures`, `telegram-toggle-anti-spam`, `telegram-toggle-forum-mode`, `telegram-toggle-prehistory-hidden`
+`telegram-create-group`, `telegram-edit-group`, `telegram-invite-to-group`, `telegram-join-chat`, `telegram-leave-group`, `telegram-kick-user`, `telegram-ban-user`, `telegram-restrict-user`, `telegram-unban-user`, `telegram-set-admin`, `telegram-remove-admin`, `telegram-get-my-role`, `telegram-get-chat-permissions`, `telegram-set-chat-permissions`, `telegram-delete-user-messages`, `telegram-set-slow-mode`, `telegram-get-admin-log`, `telegram-approve-join-request`, `telegram-toggle-channel-signatures`, `telegram-toggle-anti-spam`, `telegram-toggle-forum-mode`, `telegram-toggle-prehistory-hidden`
 
 `telegram-restrict-user` ограничивает одного участника супергруппы на срок: он остаётся в группе и читает, но не может писать и слать медиа. Срок обязателен: `30m`, `2h`, `7d`, `1d 12h` (от 1 минуты до 365 дней) либо `forever`. Параметр `deny` задаёт, что именно запретить: например, `["sendMedia"]` — только медиа, `["sendPlain"]` — только текст. Реакции запрещаются отдельно: `sendReactions`. Новое ограничение заменяет прежнее. Снять досрочно — `telegram-unban-user`, участника он не исключает. В обычных группах и каналах ограничение одного участника недоступно, админа ограничить нельзя.
 
@@ -50,10 +54,16 @@
 
 `telegram-ban-user` принимает необязательный `duration` в том же виде; без него бан бессрочный. Вечный бан срочным не заменяется: сначала `telegram-unban-user`. `telegram-get-chat-members` показывает ограниченного как `[restricted until <время UTC>]` или `[restricted forever]`, забаненного — как `[banned]`.
 
-Инструменты, которые меняют участников и админов (`kick`, `ban`, `restrict`, `unban`, `set-admin`, `remove-admin`), не угадывают группу по части названия. Подойдут ID, `@username`, ссылка или точное название, если его носит ровно один чат; иначе придёт отказ со списком похожих. Username без `@` считается названием: пишите `@mygroup`, а не `mygroup`. В ответе всегда есть настоящее название и ID группы.
+`telegram-set-chat-permissions` меняет права всех, кроме админов: `sendPlain` — текст, `sendPhotos`, `sendVideos`, `sendRoundvideos`, `sendAudios`, `sendVoices`, `sendDocs` — отдельные виды файлов, есть и `sendReactions`, `manageTopics`, `editRank`. `sendMessages: true` открывает только текст, `sendMessages: false` закрывает все сообщения и медиа, `sendMedia` управляет всеми файлами сразу. Не названное не меняется. Если в закрытой группе открыть что-то одно, например `sendPhotos: true`, остальное останется закрытым. Ответ показывает, что было запрещено до и после. Посмотреть права, ничего не меняя, — `telegram-get-chat-permissions`.
+
+`telegram-delete-user-messages` необратимо удаляет у всех всё, что один человек написал в супергруппе. Без `confirm: true` это просмотр: группа, человек и число найденных сообщений, ничего не удаляется. Человек задаётся ID или `@username`, имя не подойдёт. Админы и создатель получают отказ. Реакции удаляются только с `reactions: true`. Самого человека инструмент не исключает и не ограничивает. Если за один вызов всё удалить не удалось, ответ скажет повторить его.
+
+Инструменты, которые меняют участников, админов и права группы (`kick`, `ban`, `restrict`, `unban`, `set-admin`, `remove-admin`, `set-chat-permissions`, `delete-user-messages`), не угадывают группу по части названия. Подойдут ID, `@username`, ссылка или точное название, если его носит ровно один чат; иначе придёт отказ со списком похожих. Username без `@` считается названием: пишите `@mygroup`, а не `mygroup`. В ответе всегда есть настоящее название и ID группы.
 
 ## Информация о чатах
-`telegram-get-chat-info`, `telegram-get-chat-members`, `telegram-get-message-read-participants` (кто прочитал), `telegram-get-outbox-read-date` (когда прочитали вас)
+`telegram-get-chat-info`, `telegram-get-chat-members`, `telegram-check-member` (один человек в группе), `telegram-get-message-read-participants` (кто прочитал), `telegram-get-outbox-read-date` (когда прочитали вас)
+
+`telegram-get-chat-members` только с `chatId` и `limit` отдаёт недавно активных, не больше 200. Весь список: `offset: 0`, затем значение из строки `Next page: offset=…` в конце ответа; там же общее число. `search` ищет по имени и username, `filter` — `admins`, `bots`, `restricted` (ограничены, но в группе) или `banned` (удалены и заблокированы). Два последних списка Telegram показывает только админам.
 
 ## Темы форумов (топики)
 `telegram-list-topics`, `telegram-read-topic-messages`, `telegram-create-topic`, `telegram-edit-topic`, `telegram-delete-topic`, `telegram-pin-topic` (Starter), `telegram-reorder-pinned-topics` (Starter)
@@ -112,6 +122,6 @@ MTProto: `telegram-list-mini-apps`, `telegram-get-mini-app-info`, `telegram-open
 | `MCP_TELEGRAM_ENABLE_STARS=1` | баланс Stars, транзакции, подписки, звёздные подарки |
 | `MCP_TELEGRAM_ENABLE_QUICK_REPLIES=1` | быстрые ответы Telegram Business |
 
-После изменения `telegram.env` перезапустите подключённый MCP-клиент. Все три группы вместе дают 197 инструментов.
+После изменения `telegram.env` перезапустите подключённый MCP-клиент. Все три группы вместе дают 200 инструментов.
 
 Фактические имена и схемы закреплены в `tests/fixtures/runtime-tools-standard.json` и `tests/fixtures/runtime-tools-all-opt-in.json`; smoke проверка сверяет с ними MCP tools/list. Обычный doctor проверяет каталог без авторизации, а `doctor.mjs --status` вызывает авторизованный read-only `telegram-status`. Подробно: [проверка установки](07-verify.md).

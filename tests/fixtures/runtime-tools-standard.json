@@ -2,7 +2,7 @@
   "schema": "telegram-mcp-starter-tool-schema-v1",
   "packageVersion": "1.43.1",
   "profile": "standard",
-  "count": 184,
+  "count": 187,
   "tools": [
     {
       "annotations": {
@@ -161,6 +161,31 @@
         "type": "object"
       },
       "name": "telegram-block-user"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "chatId": {
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
+            "type": "string"
+          },
+          "userId": {
+            "description": "User ID or @username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "name": "telegram-check-member"
     },
     {
       "annotations": {
@@ -754,6 +779,42 @@
         "type": "object"
       },
       "name": "telegram-delete-topic"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "chatId": {
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
+            "type": "string"
+          },
+          "confirm": {
+            "default": false,
+            "description": "true: really delete. Omit for a preview",
+            "type": "boolean"
+          },
+          "reactions": {
+            "default": false,
+            "description": "Also delete all their reactions in this group",
+            "type": "boolean"
+          },
+          "userId": {
+            "description": "User ID or @username; names are refused",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "name": "telegram-delete-user-messages"
     },
     {
       "annotations": {
@@ -1470,10 +1531,31 @@
             "description": "Chat ID or username",
             "type": "string"
           },
+          "filter": {
+            "description": "Default: all. restricted = still in the group with limited rights, banned = removed and blocked; both lists are visible to admins only",
+            "enum": [
+              "all",
+              "admins",
+              "bots",
+              "restricted",
+              "banned"
+            ],
+            "type": "string"
+          },
           "limit": {
             "default": 50,
-            "description": "Number of members to return",
+            "description": "Number of members to return (up to 200, or up to 1000 with offset, search or filter)",
             "type": "number"
+          },
+          "offset": {
+            "description": "How many members to skip: 0 for the first page, then the value from the previous answer",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "search": {
+            "description": "Part of a name or username",
+            "type": "string"
           }
         },
         "required": [
@@ -1482,6 +1564,26 @@
         "type": "object"
       },
       "name": "telegram-get-chat-members"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "chatId": {
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId"
+        ],
+        "type": "object"
+      },
+      "name": "telegram-get-chat-permissions"
     },
     {
       "annotations": {
@@ -3804,6 +3906,10 @@
             "description": "Chat ID or username",
             "type": "string"
           },
+          "fromUser": {
+            "description": "Only messages of this person: user ID, @username, or \"me\"",
+            "type": "string"
+          },
           "limit": {
             "default": 20,
             "description": "Max results",
@@ -3817,14 +3923,29 @@
             "description": "Unix timestamp: only messages after this date",
             "type": "number"
           },
+          "offsetId": {
+            "description": "Continue from this message ID; the previous answer gives it",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
+          },
+          "pinned": {
+            "description": "true: only pinned messages",
+            "type": "boolean"
+          },
           "query": {
-            "description": "Search text",
+            "description": "Search text. May be omitted when another condition is given",
             "type": "string"
+          },
+          "topicId": {
+            "description": "Only this forum topic (ID from telegram-list-topics)",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991,
+            "type": "integer"
           }
         },
         "required": [
-          "chatId",
-          "query"
+          "chatId"
         ],
         "type": "object"
       },
@@ -5048,8 +5169,12 @@
             "type": "boolean"
           },
           "chatId": {
-            "description": "Chat ID or username",
+            "description": "Chat ID, @username, t.me link, or the exact title (refused unless exactly one chat has it)",
             "type": "string"
+          },
+          "editRank": {
+            "description": "Allow members to edit their own tag",
+            "type": "boolean"
           },
           "embedLinks": {
             "description": "Allow link previews",
@@ -5059,8 +5184,24 @@
             "description": "Allow inviting new members",
             "type": "boolean"
           },
+          "manageTopics": {
+            "description": "Allow creating and editing forum topics",
+            "type": "boolean"
+          },
           "pinMessages": {
             "description": "Allow pinning messages",
+            "type": "boolean"
+          },
+          "sendAudios": {
+            "description": "Allow music and audio files",
+            "type": "boolean"
+          },
+          "sendDocs": {
+            "description": "Allow documents",
+            "type": "boolean"
+          },
+          "sendGames": {
+            "description": "Allow games",
             "type": "boolean"
           },
           "sendGifs": {
@@ -5072,19 +5213,43 @@
             "type": "boolean"
           },
           "sendMedia": {
-            "description": "Allow sending photos/videos/documents",
+            "description": "All files at once: photos, videos, video notes, audio, voice, documents",
             "type": "boolean"
           },
           "sendMessages": {
-            "description": "Allow sending text messages",
+            "description": "true: allow text messages; media stays as it was. false: deny all messages and media",
+            "type": "boolean"
+          },
+          "sendPhotos": {
+            "description": "Allow photos",
+            "type": "boolean"
+          },
+          "sendPlain": {
+            "description": "Allow text only",
             "type": "boolean"
           },
           "sendPolls": {
             "description": "Allow sending polls",
             "type": "boolean"
           },
+          "sendReactions": {
+            "description": "Allow reactions",
+            "type": "boolean"
+          },
+          "sendRoundvideos": {
+            "description": "Allow video notes (round videos)",
+            "type": "boolean"
+          },
           "sendStickers": {
             "description": "Allow sending stickers",
+            "type": "boolean"
+          },
+          "sendVideos": {
+            "description": "Allow videos",
+            "type": "boolean"
+          },
+          "sendVoices": {
+            "description": "Allow voice messages",
             "type": "boolean"
           }
         },

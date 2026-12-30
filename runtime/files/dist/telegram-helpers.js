@@ -353,23 +353,87 @@ const EXTRA_BANNED_RIGHT_FLAGS = [
     "sendVoices",
     "sendDocs",
     "sendPlain",
+    // Telegram MCP Starter (M34): these were cleared by every change of the defaults.
+    "sendReactions",
+    "editRank",
+    "manageLinkedPeers",
 ];
+/**
+ * Telegram MCP Starter (M34): the default rights after a change. Telegram keeps the wide bans (sendMessages, sendMedia)
+ * next to the narrow ones (sendPlain, sendPhotos…), and either is enough to deny. So sendMessages=true also lifts
+ * the ban on text and sendMedia=true the ban on every file type; and when one kind is opened under a wide ban,
+ * the wide ban is replaced by its parts, everything else staying denied. Nothing is opened that was not named.
+ */
 export function mergeBannedRights(current, permissions) {
     const result = {};
-    for (const flag of BANNED_RIGHT_FLAGS) {
-        const userValue = permissions[flag];
-        if (userValue !== undefined) {
-            result[flag] = !userValue;
-        }
-        else {
-            result[flag] = Boolean(current?.[flag]);
-        }
-    }
-    // Preserve newer granular flags from existing rights so they are not silently cleared
-    for (const flag of EXTRA_BANNED_RIGHT_FLAGS) {
+    for (const flag of [...BANNED_RIGHT_FLAGS, ...EXTRA_BANNED_RIGHT_FLAGS])
         result[flag] = Boolean(current?.[flag]);
+    if (permissions.sendMessages === true)
+        result.sendPlain = false;
+    if (permissions.sendMedia === true)
+        RESTRICT_MEDIA_FLAGS.forEach((flag) => { result[flag] = false; });
+    for (const flag of Object.keys(result)) {
+        if (permissions[flag] !== undefined)
+            result[flag] = !permissions[flag];
+    }
+    // The wide ban goes first: replacing it may leave sendMedia denied, which is then replaced the same way.
+    for (const [wide, all] of [["sendMessages", RESTRICT_SEND_FLAGS], ["sendMedia", RESTRICT_MEDIA_FLAGS]]) {
+        const parts = all.filter((flag) => flag !== wide);
+        // Link previews and inline bots are not kinds of messages: allowing them alone opens nothing.
+        if (!result[wide] || !parts.some((flag) => permissions[flag] === true && flag !== "embedLinks" && flag !== "sendInline"))
+            continue;
+        result[wide] = false;
+        for (const flag of parts) {
+            const opened = permissions[flag] ?? (RESTRICT_MEDIA_FLAGS.includes(flag) && wide === "sendMessages" ? permissions.sendMedia : undefined);
+            result[flag] = opened !== true;
+        }
     }
     return result;
+}
+/** Telegram MCP Starter (M34): what members really cannot do: a wide ban covers all its parts. */
+export function deniedPermissions(rights) {
+    const denied = new Set(Object.keys(rights ?? {}).filter((flag) => rights[flag] === true));
+    if (denied.has("sendMessages"))
+        RESTRICT_SEND_FLAGS.forEach((flag) => denied.add(flag));
+    if (denied.has("sendMedia"))
+        RESTRICT_MEDIA_FLAGS.forEach((flag) => denied.add(flag));
+    return CHAT_PERMISSION_PARTS.filter((flag) => denied.has(flag));
+}
+export function describeDenied(denied) {
+    const sending = RESTRICT_SEND_FLAGS.filter((flag) => CHAT_PERMISSION_PARTS.includes(flag));
+    if (!sending.every((flag) => denied.includes(flag)))
+        return denied.join(", ") || "nothing";
+    return ["all messages and media", ...denied.filter((flag) => !sending.includes(flag))].join(", ");
+}
+/** Telegram MCP Starter (M34): what happened in a service message, whose text is always empty. Undefined for ordinary ones. */
+export function describeServiceEvent(m) {
+    const action = m?.className === "MessageService" ? m.action : undefined;
+    if (!action?.className)
+        return undefined;
+    const kind = action.className.replace(/^MessageAction/, "");
+    const users = (action.users ?? (action.userId === undefined ? [] : [action.userId])).map(String);
+    const own = users.length === 1 && users[0] === String(m.senderId);
+    const known = {
+        ChatAddUser: own ? "joined" : "added",
+        ChatDeleteUser: own ? "left" : "removed",
+        ChatJoinedByLink: "joined_by_link",
+        ChatJoinedByRequest: "joined_by_request",
+        PinMessage: "pinned",
+        ChatCreate: "group_created",
+        ChatEditTitle: "title_changed",
+        ChatEditPhoto: "photo_changed",
+        ChatDeletePhoto: "photo_removed",
+        TopicCreate: "topic_created",
+        TopicEdit: "topic_edited",
+    };
+    const messageId = kind === "PinMessage" ? m.replyTo?.replyToMsgId : undefined;
+    return {
+        type: known[kind] ?? kind.replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2").replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase(),
+        ...(users.length > 0 && !own ? { userIds: users } : {}),
+        ...(messageId === undefined ? {} : { messageId }),
+        ...(typeof action.title === "string" ? { title: action.title } : {}),
+        ...(typeof action.closed === "boolean" ? { closed: action.closed } : {}),
+    };
 }
 // Telegram MCP Starter (M33): the names telegram-set-admin accepts in `rights`, as in Telegram's ChatAdminRights.
 export const ADMIN_RIGHTS = ["changeInfo", "postMessages", "editMessages", "deleteMessages", "banUsers", "inviteUsers", "pinMessages", "addAdmins", "anonymous", "manageCall", "other", "manageTopics", "postStories", "editStories", "deleteStories", "manageDirectMessages", "manageRanks", "manageLinkedPeers", "manageWelcomeMessages"];
@@ -408,6 +472,8 @@ export function parseRestrictDuration(value) {
 }
 const RESTRICT_MEDIA_FLAGS = ["sendMedia", "sendPhotos", "sendVideos", "sendRoundvideos", "sendAudios", "sendVoices", "sendDocs"];
 const RESTRICT_SEND_FLAGS = ["sendMessages", "sendPlain", ...RESTRICT_MEDIA_FLAGS, "sendStickers", "sendGifs", "sendGames", "sendInline", "embedLinks", "sendPolls"];
+/** Telegram MCP Starter (M34): every separate default permission, without the wide sendMessages and sendMedia. */
+export const CHAT_PERMISSION_PARTS = [...RESTRICT_SEND_FLAGS.filter((flag) => flag !== "sendMessages" && flag !== "sendMedia"), "sendReactions", "changeInfo", "inviteUsers", "pinMessages", "manageTopics", "editRank", "manageLinkedPeers"];
 /** Accepted values of `deny`. viewMessages is deliberately absent: that would be a ban. */
 export const RESTRICT_FLAGS = [...RESTRICT_SEND_FLAGS, "sendReactions", "inviteUsers", "pinMessages", "changeInfo", "manageTopics"];
 /** Expand the umbrella flags: sendMessages covers every kind of sending, sendMedia every file type. */
@@ -455,6 +521,13 @@ export function moderationDeadline(clientDeadline) {
 export function isDefiniteRefusal(error) {
     const code = error?.errorMessage;
     return typeof code === "string" && code !== "" && !(error.code >= 500) && !/RPC_CALL_FAIL|RPC_MCGET_FAIL|CONNECTION_NOT_INITED|MSG_WAIT|TIMEOUT|TIMEDOUT/i.test(code);
+}
+/**
+ * Telegram MCP Starter (M34): Telegram itself says this chat is not available (CHANNEL_PRIVATE and the like). A flood wait
+ * or a lost session is not about the chat, and a timeout says nothing at all.
+ */
+export function isChatRefusal(error) {
+    return isDefiniteRefusal(error) && error.code !== 401 && !/FLOOD|AUTH_KEY|SESSION/i.test(`${error.errorMessage} ${error.message}`);
 }
 /** Turn Telegram's error codes for channels.editBanned into something actionable; the code is kept. */
 export function explainRestrictError(error) {

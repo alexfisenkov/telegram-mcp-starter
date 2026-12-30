@@ -10,7 +10,7 @@ npm поднимает alias `telegram` в корневой `node_modules/telegr
 
 Публичный перечень манифеста содержит 15 upstream postimages и 5 новых файлов расширения. Вместе они добавляют 11 инструментов: `telegram-pin-topic`, `telegram-reorder-pinned-topics`; четыре MTProto-инструмента Mini Apps (`telegram-list-mini-apps`, `telegram-get-mini-app-info`, `telegram-open-mini-app`, `telegram-prolong-mini-app`); пять UI-инструментов (`telegram-miniapp-read`, `telegram-miniapp-click`, `telegram-miniapp-fill`, `telegram-miniapp-screenshot`, `telegram-miniapp-close`). Расширение использует MTProto для открытия mini app и локальный Playwright слой для взаимодействия с интерфейсом. Наличие пакета Playwright не гарантирует наличие скачанного Chromium; установка браузера может потребоваться отдельно и не выполняется автоматически как часть установки runtime.
 
-Базовая конфигурация публикует 184 инструмента. Ещё 13 инструментов доступны только при явном включении трёх opt-in групп: `MCP_TELEGRAM_ENABLE_GROUP_CALLS=1`, `MCP_TELEGRAM_ENABLE_STARS=1`, `MCP_TELEGRAM_ENABLE_QUICK_REPLIES=1`; вместе получается 197.
+Базовая конфигурация публикует 187 инструментов. Ещё 13 инструментов доступны только при явном включении трёх opt-in групп: `MCP_TELEGRAM_ENABLE_GROUP_CALLS=1`, `MCP_TELEGRAM_ENABLE_STARS=1`, `MCP_TELEGRAM_ENABLE_QUICK_REPLIES=1`; вместе получается 200.
 
 ## Границы компонентов
 

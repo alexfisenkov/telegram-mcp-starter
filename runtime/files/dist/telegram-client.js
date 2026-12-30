@@ -21,6 +21,7 @@ import { Api } from "telegram/tl/index.js";
 import { getInputUser } from "telegram/Utils.js";
 import { extractFloodWaitSeconds, RateLimiter } from "./rate-limiter.js";
 import { buildReplyTo, buildStoryPrivacyRules, describeAdminLogAction, describeAdminLogDetails, describeKeyboardButton, detectMediaType, extractDiceResult, extractMessageId, extractPeerId, extractPollMediaFromUpdates, extractStoryIdFromUpdates, generateRandomBigInt, mergeBannedRights, normalizeKeyboardButton, reactionToEmoji, summarizeAllStories, summarizeBoostsList, summarizeBoostsStatus, summarizeBroadcastStats, summarizeBusinessChatLink, summarizeBusinessChatLinks, summarizeChannelDifference, summarizeDiscussionMessage, summarizeEmojiStatus, summarizeGroupCall, summarizeGroupCallParticipants, summarizeGroupsForDiscussion, summarizeMegagroupStats, summarizeMyBoosts, summarizePeer, summarizePeerStories, summarizePoll, summarizeQuickReplies, summarizeQuickReplyMessages, summarizeReadParticipants, summarizeReportResult, summarizeSavedMusic, summarizeStarsStatus, summarizeStoriesById, summarizeStoryViewsList, summarizeUpdatesDifference, } from "./telegram-helpers.js";
+import { deniedPermissions, describeServiceEvent, isChatRefusal } from "./telegram-helpers.js"; // Telegram MCP Starter (M34)
 import { ADMIN_RIGHTS, checkAdminRights, describeUntilDate, expandRestrictFlags, explainRestrictError, grantedAdminRights, isDefiniteRefusal, isForever, missingRestrictFlags, moderationDeadline, parseRestrictDuration, sameUntilDate } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { GetSavedMusicRequest } from "./tl/saved-music.js";
 // Telegram MCP Starter (M22): сколько ждать очередной кусок файла (TELEGRAM_DOWNLOAD_STALL_MS, 120 с).
@@ -637,6 +638,13 @@ function fisCacheSave() {
         renameSync(tmp, FIS_CACHE_PATH);
     }
     catch { /* не удалось сохранить — не повод падать */ }
+}
+// Telegram MCP Starter (M34)
+function explainDeleteError(error) {
+    const raw = error?.errorMessage || error?.message || String(error);
+    return /CHAT_ADMIN_REQUIRED|RIGHT_FORBIDDEN|CHAT_WRITE_FORBIDDEN/.test(raw)
+        ? new Error(`This account is not an admin with the right to delete messages in this chat. Nothing was changed. (Telegram: ${raw})`)
+        : error instanceof Error ? error : new Error(raw);
 }
 function fisNameOf(entity, key) {
     if (!entity)
@@ -3103,6 +3111,7 @@ export class TelegramService {
             entities: Array.isArray(m.entities) && m.entities.length
                 ? m.entities.map((e) => ({ type: e.className, offset: e.offset, length: e.length, url: e.url ?? null, documentId: e.documentId ? e.documentId.toString() : null })) // Telegram MCP Starter: documentId кастомных эмодзи
                 : null,
+            ...this.serviceEvent(m), // Telegram MCP Starter (M34)
         })));
         return results;
     }
@@ -3236,14 +3245,21 @@ export class TelegramService {
         }));
         return results;
     }
-    async searchMessages(chatId, query, limit = 20, minDate, maxDate) {
+    // Telegram MCP Starter (M34): `by` narrows the search by author, topic or pins; without it the request is as before.
+    async searchMessages(chatId, query, limit = 20, minDate, maxDate, by = {}) {
         if (!this.client || !this.connected)
             throw new Error(NOT_CONNECTED_ERROR);
         const resolved = await this.resolvePeer(chatId);
+        const own = ["me", "@me", "self", "@self"].includes(by.fromUser?.trim().toLowerCase());
+        const author = by.fromUser === undefined ? undefined : own ? "me" : await this.resolveUserExact(by.fromUser);
         const messages = await this.client.getMessages(resolved, {
             search: query,
             limit,
             ...(maxDate ? { offsetDate: maxDate } : {}),
+            ...(author ? { fromUser: author } : {}),
+            ...(by.topicId === undefined ? {} : { topMsgId: by.topicId }),
+            ...(by.pinned ? { filter: new Api.InputMessagesFilterPinned() } : {}),
+            ...(by.offsetId ? { offsetId: by.offsetId } : {}),
         });
         let filtered = messages;
         if (minDate) {
@@ -3275,8 +3291,11 @@ export class TelegramService {
             entities: Array.isArray(m.entities) && m.entities.length
                 ? m.entities.map((e) => ({ type: e.className, offset: e.offset, length: e.length, url: e.url ?? null, documentId: e.documentId ? e.documentId.toString() : null })) // Telegram MCP Starter: documentId кастомных эмодзи
                 : null,
+            ...this.serviceEvent(m), // Telegram MCP Starter (M34)
         })));
-        return results;
+        // Extra properties of the array: JSON and the callers that only walk it do not see them.
+        const more = messages.length >= limit && filtered.length === messages.length;
+        return Object.assign(results, { total: messages.total, nextOffsetId: more ? messages.at(-1)?.id : undefined });
     }
     // ─── Search ────────────────────────────────────────────────────────────────
     async getContacts(limit = 50) {
@@ -3343,6 +3362,153 @@ export class TelegramService {
                 role: "member",
             };
         });
+    }
+    /**
+     * Telegram MCP Starter (M34): one page of members with the total. The list without `offset`, `search` and `filter`
+     * (getChatMembers) stays as it was. "all" is a search with an empty name: unlike "recent" it can be paged.
+     */
+    async listChatMembers(chatId, { limit = 50, offset = 0, search = "", filter = "all" } = {}) {
+        if (!this.client || !this.connected)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const entity = await this.resolveChat(chatId);
+        const from = Math.max(0, Math.trunc(offset));
+        const size = Math.min(1000, Math.max(1, Math.trunc(limit)));
+        const q = search.trim();
+        const isNamed = (m) => `${m.name} @${m.username ?? ""}`.toLowerCase().includes(q.toLowerCase());
+        const slice = (all) => {
+            const found = all.filter(isNamed);
+            const members = found.slice(from, from + size);
+            return { members, total: found.length, offset: from, next: from + members.length < found.length ? from + members.length : undefined };
+        };
+        if (entity instanceof Api.Chat) {
+            if (filter === "restricted" || filter === "banned")
+                throw new Error("A basic group has no list of restricted or banned members; only supergroups do");
+            const { participants, users } = await this.basicGroupParticipants(entity);
+            return slice(participants.map((p) => this.describeMember(p, users))
+                .filter((m) => filter === "all" || (filter === "bots" ? m.bot : m.role !== "member")));
+        }
+        if (!(entity instanceof Api.Channel))
+            throw new Error("Members are listed only for groups and channels");
+        const tlFilter = {
+            all: () => new Api.ChannelParticipantsSearch({ q }),
+            admins: () => new Api.ChannelParticipantsAdmins(),
+            bots: () => new Api.ChannelParticipantsBots(),
+            // In TL "Banned" are those who stay with limited rights, "Kicked" are the ones banned from the chat.
+            restricted: () => new Api.ChannelParticipantsBanned({ q }),
+            banned: () => new Api.ChannelParticipantsKicked({ q }),
+        }[filter]();
+        // Telegram cannot search among admins and bots, so these short lists are read whole and searched here.
+        const local = q !== "" && (filter === "admins" || filter === "bots");
+        const members = new Map();
+        let position = local ? 0 : from;
+        const end = local ? 1000 : from + size;
+        let total = 0;
+        let stopped;
+        while (position < end) {
+            let page;
+            try {
+                page = await this.client.invoke(new Api.channels.GetParticipants({ channel: entity, filter: tlFilter, offset: position, limit: Math.min(200, end - position), hash: bigInt.zero }));
+            }
+            catch (e) {
+                if (local || members.size === 0)
+                    throw e;
+                stopped = e?.errorMessage || e?.message || String(e);
+                break;
+            }
+            total = page.count ?? total;
+            const rows = page.participants ?? [];
+            if (rows.length === 0)
+                break;
+            const peers = new Map([...page.users, ...(page.chats ?? [])].map((u) => [String(u.id), u]));
+            for (const p of rows) {
+                const m = this.describeMember(p, peers);
+                members.set(m.id, m);
+            }
+            position += rows.length;
+            if (position >= total)
+                break;
+        }
+        if (local)
+            return slice([...members.values()]);
+        const list = [...members.values()];
+        // An empty page before the end: Telegram itself does not go further in this list.
+        const exhausted = list.length === 0 || (position < end && stopped === undefined);
+        return { members: list, total, offset: from, next: position < total && !exhausted ? position : undefined, stopped, cut: position < total && exhausted };
+    }
+    /** Members of a basic group with their users; its rights are not stored per member. */
+    async basicGroupParticipants(chat) {
+        const full = await this.client.invoke(new Api.messages.GetFullChat({ chatId: chat.id }));
+        const participants = full.fullChat?.participants?.participants;
+        if (!participants)
+            throw new Error("Telegram does not show the members of this group to this account");
+        return { participants, users: new Map(full.users.map((u) => [String(u.id), u])) };
+    }
+    describeMember(p, peers) {
+        const peerId = p.userId ?? p.peer?.userId ?? p.peer?.channelId ?? p.peer?.chatId;
+        const peer = peers.get(String(peerId));
+        const isUser = peer instanceof Api.User;
+        return {
+            id: p.peer?.channelId === undefined ? String(peerId ?? 0) : `-100${peerId}`,
+            name: (isUser ? [peer.firstName, peer.lastName].filter(Boolean).join(" ") : peer?.title) || "Unknown",
+            username: peer?.username ?? undefined,
+            bot: Boolean(isUser && peer.bot),
+            role: p instanceof Api.ChatParticipantCreator ? "creator" : p instanceof Api.ChatParticipantAdmin ? "admin" : this.getParticipantRole(p),
+        };
+    }
+    /** Telegram MCP Starter (M34): everything Telegram knows about one person in one group. Reads only. */
+    async checkMember(chatId, userId, deadline = moderationDeadline()) {
+        if (!this.client || !this.connected)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const entity = await this.resolveChatExact(chatId);
+        const user = await this.resolveUserExact(userId);
+        let p;
+        let users;
+        if (entity instanceof Api.Chat) {
+            const group = await this.basicGroupParticipants(entity);
+            users = group.users;
+            p = group.participants.find((x) => String(x.userId) === String(user.id)) ?? null;
+        }
+        else {
+            const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
+            const found = await this.requestParticipant(entity, inputUser, deadline);
+            p = found.participant;
+            users = new Map((found.users ?? []).map((u) => [String(u.id), u]));
+        }
+        const who = (id) => {
+            if (id === undefined || id === null)
+                return undefined;
+            const m = this.describeMember({ userId: id }, users);
+            return users.has(String(id)) ? `${m.name}${m.username ? ` (@${m.username})` : ""} (${id})` : String(id);
+        };
+        const rights = p instanceof Api.ChannelParticipantBanned ? p.bannedRights : undefined;
+        const isAdmin = p instanceof Api.ChannelParticipantAdmin;
+        return {
+            ...this.describeMember({ userId: user.id }, new Map([[String(user.id), user]])),
+            chatId: String(entity.id), chatName: entity.title ?? "Unknown",
+            inGroup: this.isParticipantInGroup(p),
+            role: p === null ? "not a member" : this.describeMember(p, users).role,
+            joined: p?.date ? new Date(p.date * 1000).toISOString() : undefined,
+            title: p?.rank || undefined,
+            invitedBy: who(p?.inviterId),
+            denied: rights && !rights.viewMessages ? deniedPermissions(rights) : undefined,
+            until: rights ? describeUntilDate(rights.untilDate) : undefined,
+            limitedBy: who(rights ? p.kickedBy : undefined),
+            adminRights: isAdmin ? grantedAdminRights(p.adminRights) : undefined,
+            promotedBy: who(isAdmin ? p.promotedBy : undefined),
+        };
+    }
+    /** Telegram MCP Starter (M34): what a service message is about; ordinary messages get no extra field. */
+    serviceEvent(m) {
+        const event = describeServiceEvent(m);
+        if (!event)
+            return {};
+        // Names only from what came with the message: no lookups for the sake of a label.
+        const users = event.userIds?.map((id) => {
+            const name = fisNameOf(m._entities?.get?.(id), id);
+            return name && name !== id ? { id, name } : { id };
+        });
+        const { userIds, ...rest } = event;
+        return { event: { ...rest, ...(users ? { users } : {}) } };
     }
     async getMyRole(chatId) {
         if (!this.client || !this.connected)
@@ -4391,37 +4557,49 @@ export class TelegramService {
      * the target is. So each send gets a timeout (on expiry teleproto cancels the request and never
      * requeues it) and every attempt starts with a fresh look at the participant.
      */
-    async writeParticipant({ channel, participant, deadline, refusal, build, isApplied }) {
+    async writeParticipant({ channel, participant, ...rest }) {
+        return this.writeChecked({ ...rest, where: "the member list", read: (deadline) => this.readParticipant(channel, participant, deadline) });
+    }
+    /**
+     * Telegram MCP Starter (M34): the same careful write for any state: `read` gives the current one, `build` returns the
+     * request or null when there is nothing to change, `where` tells the caller what to check.
+     */
+    async writeChecked({ read, deadline, refusal, build, isApplied = () => false, readBack = true, where }) {
         const left = () => deadline - Date.now();
         let before;
         let sent = false;
+        let lost = false; // an earlier attempt went out without an answer
         let lastError;
         for (let attempt = 0; attempt < 4 && left() > 6_000; attempt++) {
             const sentBefore = sent;
             try {
                 await this.rateLimiter.waitForSlot();
-                const current = await this.readParticipant(channel, participant, deadline);
+                const current = await read(deadline);
                 if (sent && isApplied(current))
                     return { before, actual: current };
                 if (!sent)
                     before = current;
                 const reason = refusal?.(current, sent);
                 if (reason)
-                    throw Object.assign(new Error(`${reason} ${sent ? "An earlier attempt was not confirmed: check the member list." : "Nothing was changed."}`), { final: true });
+                    throw Object.assign(new Error(`${reason} ${sent ? "An earlier attempt was not confirmed: check ${where}." : "Nothing was changed."}`), { final: true });
                 const request = build(current);
+                if (!request)
+                    return { before, actual: current, unchanged: true };
                 const timeout = Math.min(20_000, left() - 4_000);
                 if (timeout < 1_000)
                     break;
                 sent = true;
-                await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 0, timeout });
+                const result = await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 0, timeout });
                 let actual;
+                if (!readBack)
+                    return { before, result, lost };
                 try {
-                    actual = await this.readParticipant(channel, participant, deadline);
+                    actual = await read(deadline);
                 }
                 catch {
                     // The change is applied; a failed read-back is reported as a warning, not as a failure.
                 }
-                return { before, actual };
+                return { before, actual, result };
             }
             catch (e) {
                 if (e.final)
@@ -4432,6 +4610,7 @@ export class TelegramService {
                     throw e;
                 if (flood !== null)
                     sent = sentBefore; // A definite refusal: this attempt changed nothing.
+                lost ||= sent;
                 if (flood !== null && flood * 1000 > left() - 6_000)
                     break;
                 await new Promise((r) => setTimeout(r, flood === null ? 500 : flood * 1000));
@@ -4441,26 +4620,49 @@ export class TelegramService {
         if (!sent)
             throw new Error(`Not enough time left to change this safely within the call. Nothing was changed; try again.${reason}`);
         try {
-            const actual = await this.readParticipant(channel, participant, Math.max(deadline, Date.now() + 2_000));
+            const actual = await read(Math.max(deadline, Date.now() + 2_000));
             if (isApplied(actual))
                 return { before, actual };
         }
         catch {
             // Fall through to the honest "unknown".
         }
-        throw new Error(`Telegram did not confirm the change in time: it may or may not have been applied. Check the member list before repeating.${reason}`);
+        throw new Error(`Telegram did not confirm the change in time: it may or may not have been applied. Check ${where} before repeating.${reason}`);
     }
     /** Telegram MCP Starter (M33): short read without flood sleep; null — not a participant. */
     async readParticipant(channel, participant, deadline) {
+        return (await this.requestParticipant(channel, participant, deadline)).participant;
+    }
+    async requestParticipant(channel, participant, deadline) {
         const timeout = Math.max(1_000, Math.min(4_000, deadline - Date.now()));
         try {
-            return (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant }), undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout })).participant;
+            return await this.client.invoke(new Api.channels.GetParticipant({ channel, participant }), undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout });
         }
         catch (e) {
             if (/USER_NOT_PARTICIPANT/.test(e?.errorMessage ?? e?.message ?? ""))
-                return null;
+                return { participant: null };
             throw e;
         }
+    }
+    /**
+     * Telegram MCP Starter (M34): the person for a check or an irreversible change: an ID, @username or t.me link. A bare
+     * word is refused, because the library would look it up as somebody's username.
+     */
+    async resolveUserExact(userId) {
+        const text = userId.trim();
+        const isId = /^\d+$/.test(text);
+        if (!isId && !/^(?:@|(?:https?:\/\/)?(?:www\.)?(?:t|telegram)\.me\/)[a-z]\w+\/?$/i.test(text))
+            throw new Error(`"${userId}" is not a user ID or @username. Nothing was changed. To find the ID by name, use telegram-get-chat-members with search.`);
+        let user;
+        try {
+            user = await this.client.getEntity(text);
+        }
+        catch (e) {
+            throw explainRestrictError(e);
+        }
+        if (!(user instanceof Api.User) || (isId && String(user.id) !== text))
+            throw new Error(`"${userId}" is not a user. Nothing was changed.`);
+        return user;
     }
     /**
      * Telegram MCP Starter (M33): the chat for a change of members or admins. No guessing by a part of the title:
@@ -4489,16 +4691,24 @@ export class TelegramService {
         }
         throw new Error(`"${chatId}" no longer matches the chat found for it. Nothing was changed. Use the ID.`);
     }
-    /** The chat as Telegram knows it now; undefined if it is gone. A failed check is a refusal. */
-    async reloadChat(entity) {
+    /** The chat as Telegram knows it now, read by ID. */
+    async readChat(entity, timeout = 5_000) {
         const request = entity instanceof Api.Channel
             ? new Api.channels.GetChannels({ id: [new Api.InputChannel({ channelId: entity.id, accessHash: entity.accessHash ?? bigInt.zero })] })
             : new Api.messages.GetChats({ id: [entity.id] });
+        const { chats } = await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout });
+        return chats.find((c) => String(c.id) === String(entity.id));
+    }
+    /** The same for the check before a write; undefined if the chat is gone. A failed check is a refusal. */
+    async reloadChat(entity) {
         try {
-            const { chats } = await this.client.invoke(request, undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout: 5_000 });
-            return chats.find((c) => String(c.id) === String(entity.id));
+            return await this.readChat(entity);
         }
         catch (e) {
+            // Telegram MCP Starter (M34): Telegram's definite "no" (CHANNEL_PRIVATE…) is about this record, not about the
+            // check: the caller forgets it and looks the chat up again instead of failing for an hour.
+            if (isChatRefusal(e))
+                return undefined;
             throw new Error(`Could not verify that "${entity.title}" (${entity.id}) is still the requested chat. Nothing was changed; try again. (${e?.message ?? e})`);
         }
     }
@@ -4840,32 +5050,122 @@ export class TelegramService {
             }));
         }, `getAdminLog for ${chatId}`);
     }
-    async setChatPermissions(chatId, permissions) {
+    /** Telegram MCP Starter (M34): the default permissions as Telegram stores them now. */
+    async readDefaultRights(entity, deadline) {
+        const chat = await this.readChat(entity, Math.max(1_000, Math.min(5_000, deadline - Date.now())));
+        if (!chat?.defaultBannedRights)
+            throw Object.assign(new Error("Telegram did not report default permissions for this chat (a broadcast channel has none). Nothing was changed."), { final: true });
+        return chat.defaultBannedRights;
+    }
+    async getChatPermissions(chatId, deadline = moderationDeadline()) {
         if (!this.client || !this.connected)
             throw new Error(NOT_CONNECTED_ERROR);
-        if (Object.values(permissions).every((v) => v === undefined))
-            return;
-        return this.rateLimiter.execute(async () => {
-            const entity = await this.resolveChat(chatId);
-            let currentRights;
-            if (entity instanceof Api.Channel) {
-                const full = await this.client?.invoke(new Api.channels.GetFullChannel({ channel: entity }));
-                const fullChannel = full?.chats?.find((c) => c instanceof Api.Channel && c.id.equals(entity.id));
-                currentRights = fullChannel?.defaultBannedRights ?? undefined;
+        const entity = await this.resolveChatExact(chatId);
+        const rights = await this.readDefaultRights(entity, deadline);
+        return { chatId: String(entity.id), chatName: entity.title ?? "Unknown", denied: deniedPermissions(rights) };
+    }
+    /** Telegram MCP Starter (M34): exact chat, a fresh read before every attempt, a read-back, and what was before. */
+    async setChatPermissions(chatId, permissions, deadline = moderationDeadline()) {
+        if (!this.client || !this.connected)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const entity = await this.resolveChatExact(chatId);
+        const peer = await this.client.getInputEntity(entity);
+        let target;
+        const isTarget = (rights) => rights !== undefined && deniedPermissions(rights).join() === deniedPermissions(target).join();
+        const { before, actual, unchanged } = await this.writeChecked({
+            deadline,
+            where: "telegram-get-chat-permissions",
+            read: (until) => this.readDefaultRights(entity, until),
+            build: (current) => {
+                target = mergeBannedRights(current, permissions);
+                if (isTarget(current))
+                    return null;
+                return new Api.messages.EditChatDefaultBannedRights({ peer, bannedRights: new Api.ChatBannedRights({ untilDate: 0, ...target }) });
+            },
+            isApplied: isTarget,
+        }).catch((e) => { throw explainRestrictError(e); });
+        return {
+            chatId: String(entity.id), chatName: entity.title ?? "Unknown",
+            before: deniedPermissions(before),
+            now: actual === undefined ? undefined : deniedPermissions(actual),
+            unchanged: unchanged === true,
+            warning: actual === undefined ? "the change was accepted, but the permissions could not be read back"
+                : isTarget(actual) ? undefined : `Telegram stored something else; requested to be denied: ${deniedPermissions(target).join(", ") || "nothing"}`,
+        };
+    }
+    /**
+     * Telegram MCP Starter (M34): delete everything one person wrote in a supergroup. Irreversible, so without `confirm`
+     * it only looks: nothing is sent but reads. Admins and the creator are refused before every request.
+     */
+    async deleteUserMessages(chatId, userId, { confirm = false, reactions = false } = {}, deadline = moderationDeadline()) {
+        if (!this.client || !this.connected)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const channel = await this.resolveChatExact(chatId);
+        if (!(channel instanceof Api.Channel) || channel.broadcast)
+            throw new Error("Deleting everything one person wrote works only in supergroups. Nothing was changed.");
+        const user = await this.resolveUserExact(userId);
+        const participant = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
+        const refusal = (p) => p instanceof Api.ChannelParticipantCreator || p instanceof Api.ChannelParticipantAdmin
+            ? "The target is an admin or the creator of this chat; their messages are not deleted by this tool." : undefined;
+        const { name, username } = this.describeMember({ userId: user.id }, new Map([[String(user.id), user]]));
+        const target = { userId: String(user.id), userName: name, username, chatId: String(channel.id), chatName: channel.title ?? "Unknown" };
+        const count = async () => {
+            try {
+                return { found: await this.countUserMessages(channel, participant, deadline) };
             }
-            else if (entity instanceof Api.Chat) {
-                const full = await this.client?.invoke(new Api.messages.GetFullChat({ chatId: entity.id }));
-                const fullChat = full?.chats?.find((c) => c instanceof Api.Chat && c.id.equals(entity.id));
-                currentRights = fullChat?.defaultBannedRights ?? undefined;
+            catch (e) {
+                return { countError: e?.errorMessage || e?.message || String(e) };
             }
-            const peer = await this.client?.getInputEntity(entity);
-            if (!peer)
-                throw new Error(`Cannot resolve peer for ${chatId}`);
-            await this.client?.invoke(new Api.messages.EditChatDefaultBannedRights({
-                peer,
-                bannedRights: new Api.ChatBannedRights({ untilDate: 0, ...mergeBannedRights(currentRights, permissions) }),
-            }));
-        }, `setChatPermissions ${chatId}`);
+        };
+        if (confirm !== true) {
+            const reason = refusal(await this.readParticipant(channel, participant, deadline));
+            if (reason)
+                throw new Error(`${reason} Nothing was changed.`);
+            return { ...target, preview: true, reactions, ...(await count()) };
+        }
+        const write = (build) => this.writeChecked({
+            deadline, refusal, build, readBack: false, where: "the chat history",
+            read: (until) => this.readParticipant(channel, participant, until),
+        });
+        let deleted = 0;
+        let isPartial = false;
+        let started = false;
+        for (let more = true; more; started = true) {
+            try {
+                // Telegram works in portions: a positive offset means "call again".
+                const { result, lost } = await write(() => new Api.channels.DeleteParticipantHistory({ channel, participant }));
+                deleted += result?.ptsCount ?? 0;
+                isPartial ||= lost;
+                more = result?.offset > 0;
+            }
+            catch (e) {
+                const error = explainDeleteError(e);
+                if (!started)
+                    throw error;
+                throw new Error(`Not finished: Telegram has already deleted ${deleted} message(s), and more remain. Repeat the same call to go on. (${error.message.replace(/ ?Nothing was changed[^.]*\./, "")})`);
+            }
+        }
+        let reactionsDeleted;
+        let warning;
+        if (reactions) {
+            try {
+                reactionsDeleted = (await write(() => new Api.messages.DeleteParticipantReactions({ peer: channel, participant }))).result === true;
+                if (!reactionsDeleted)
+                    warning = "Telegram did not confirm that the reactions were deleted";
+            }
+            catch (e) {
+                warning = `the messages are deleted, but the reactions are not: ${explainDeleteError(e).message}`;
+            }
+        }
+        return { ...target, preview: false, deleted, isPartial, reactions, reactionsDeleted, warning, ...(await count()) };
+    }
+    /** How many messages Telegram finds from this person; a read, limited to a few seconds. */
+    async countUserMessages(channel, participant, deadline) {
+        const result = await this.client.invoke(new Api.messages.Search({
+            peer: channel, q: "", fromId: participant, filter: new Api.InputMessagesFilterEmpty(),
+            minDate: 0, maxDate: 0, offsetId: 0, addOffset: 0, limit: 1, maxId: 0, minId: 0, hash: bigInt.zero,
+        }), undefined, { floodSleepThreshold: 0, maxRetryCount: 1, timeout: Math.max(1_000, Math.min(5_000, deadline - Date.now())) });
+        return result.count ?? result.messages.length;
     }
     async setSlowMode(chatId, seconds) {
         if (!this.client || !this.connected)

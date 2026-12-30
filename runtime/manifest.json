@@ -13,19 +13,19 @@
       "path": "dist/telegram-client.js",
       "source": "upstream-postimage",
       "preimageSha256": "0f327c726a8b9030c63f3632be6b13529d5f64d5e1c2959744d5a93bca495ded",
-      "postimageSha256": "9d84f5cb6e9e6ed3b2da6690aa29ee433b9a95d635437757cb5270566a2b75e8"
+      "postimageSha256": "1d86392aea56a772a3bea510a4d0cdbdaed76d94e8f20ab0848f912947922f47"
     },
     {
       "path": "dist/telegram-helpers.js",
       "source": "upstream-postimage",
       "preimageSha256": "57817cb62d968c845b6df423bb67520e9223ac48e25bac9e95205deba48c1636",
-      "postimageSha256": "6aedaed0d9a0696c77da9572a4d23e38f05ea327daaf771dc2362faa15adf821"
+      "postimageSha256": "b614f9f2e84f744430f64b673a8174fbec75a0f79932ac03beb34296dc995576"
     },
     {
       "path": "dist/telegram-client.d.ts",
       "source": "upstream-postimage",
       "preimageSha256": "452287a02d5498e2c2f29d5e250ee29c6f4e08c2a77e3fc9849ffb68fae06a48",
-      "postimageSha256": "1c9f2e8314334caf9619279453c4026b6c98f714f2c11d952a50fcd3f6f192a6"
+      "postimageSha256": "169163dec241166b47372797a61b2a3ae1aa5fa6c2abfd5196e101213fc30d0c"
     },
     {
       "path": "dist/master.js",
@@ -43,7 +43,7 @@
       "path": "dist/tools/messages.js",
       "source": "upstream-postimage",
       "preimageSha256": "7f998bfd0daa76b91e7b58795f88ec4db87e29d661168cdd1a8650c62d14d5f3",
-      "postimageSha256": "938ecb673f41c4da5b8a211dfa480e43e7dc36ed0978c2bbdbb36db121aa45f2"
+      "postimageSha256": "2b90cf0d2eb4a5f601a4698299eb12042ee7e17b5d7ccc93ef397817a7a9e7d2"
     },
     {
       "path": "dist/tools/index.js",
@@ -55,7 +55,7 @@
       "path": "dist/ipc-protocol.js",
       "source": "upstream-postimage",
       "preimageSha256": "9aedf0bb0e0cc34e85226a132fe68658daad691f7e5af716b99b922ee05f3968",
-      "postimageSha256": "24f57e53d5b8588cc6d41a6639e3da38721c47dbdceeae5ea831901a0111eac1"
+      "postimageSha256": "339b4bf3c1981802176e992e72bd9dd2d919a0401994b2d29ec182dd50ecff9e"
     },
     {
       "path": "dist/tools/media.js",
@@ -79,7 +79,7 @@
       "path": "dist/tools/chats.js",
       "source": "upstream-postimage",
       "preimageSha256": "d853740241509f7c2964b261fd9f207d329dddb6e760b0d90982a1591bd9e503",
-      "postimageSha256": "49a0701fa16ab389143a63c156a2cd22a93628e7fa1296fa40c223fbe4df6b5e"
+      "postimageSha256": "4448566e35754e1b699d44793e5b6a3c1501016cb2c0bba51cb92082ec9d930d"
     },
     {
       "path": "dist/tools/account.js",

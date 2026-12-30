@@ -26,6 +26,21 @@ function fisRichMediaMarks(m) {
     });
     return out.join("");
 }
+// Telegram MCP Starter (M34): «[event: …]» у служебного сообщения, у которого текст всегда пуст.
+function fisEventMark(m) {
+    if (!m?.event)
+        return "";
+    const { type, users, messageId, title, closed } = m.event;
+    const clean = (value) => String(value).replace(/[\]\[\r\n]+/g, " ").trim();
+    const parts = [
+        type.replaceAll("_", " "),
+        ...(users ? [users.map((u) => u.name ? `${clean(u.name)} (${u.id})` : u.id).join(", ")] : []),
+        ...(messageId ? [`#${messageId}`] : []),
+        ...(title ? [`"${clean(title)}"`] : []),
+        ...(closed === undefined ? [] : [closed ? "closed" : "reopened"]),
+    ];
+    return `[event: ${parts.join(" ")}]`;
+}
 /** Curated text for a bot callback answer (messages.GetBotCallbackAnswer).
  * Replaces a raw JSON dump of {alert,hasUrl,nativeUi,message,url,cacheTime}. */
 function renderCallbackAnswer(a) {
@@ -87,7 +102,7 @@ export function registerMessageTools(server, telegram) {
         }
     });
     server.registerTool("telegram-read-messages", {
-        description: "Read recent messages from a Telegram chat with sender names, dates, media info, and reactions",
+        description: "Read recent messages from a Telegram chat with sender names, dates, media info, and reactions. Service messages have no text and carry [event: joined], [event: left], [event: pinned #ID] and so on (raw: the event field)",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
             limit: z.number().default(10).describe("Number of messages to return"),
@@ -110,7 +125,7 @@ export function registerMessageTools(server, telegram) {
             if (raw)
                 return ok(JSON.stringify(messages));
             const text = messages
-                .map((m) => `[#${m.id}] [${m.date}] ${m.sender}: ${m.text}${fisRichMark(m)}${m.media ? ` [${m.media.type}${m.media.fileName ? `: ${m.media.fileName}` : ""}]` : ""}${formatReactions(m.reactions)}`)
+                .map((m) => `[#${m.id}] [${m.date}] ${m.sender}: ${m.text}${fisEventMark(m)}${fisRichMark(m)}${m.media ? ` [${m.media.type}${m.media.fileName ? `: ${m.media.fileName}` : ""}]` : ""}${formatReactions(m.reactions)}`)
                 .join("\n\n");
             return ok(text || "No messages");
         }
@@ -119,25 +134,35 @@ export function registerMessageTools(server, telegram) {
         }
     });
     server.registerTool("telegram-search-messages", {
-        description: "Search messages in a specific Telegram chat by text",
+        description: "Search messages in a specific Telegram chat by text, author, forum topic, or pinned only; conditions combine. At least one of query, fromUser, topicId, pinned is required",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
-            query: z.string().describe("Search text"),
+            query: z.string().optional().describe("Search text. May be omitted when another condition is given"),
             limit: z.number().default(20).describe("Max results"),
             minDate: z.number().optional().describe("Unix timestamp: only messages after this date"),
             maxDate: z.number().optional().describe("Unix timestamp: only messages before this date"),
+            // Telegram MCP Starter (M34)
+            fromUser: z.string().optional().describe('Only messages of this person: user ID, @username, or "me"'),
+            topicId: z.number().int().positive().optional().describe("Only this forum topic (ID from telegram-list-topics)"),
+            pinned: z.boolean().optional().describe("true: only pinned messages"),
+            offsetId: z.number().int().positive().optional().describe("Continue from this message ID; the previous answer gives it"),
         },
         annotations: READ_ONLY,
-    }, async ({ chatId, query, limit, minDate, maxDate }) => {
+    }, async ({ chatId, query, limit, minDate, maxDate, fromUser, topicId, pinned, offsetId }) => {
+        if (query === undefined && fromUser === undefined && topicId === undefined && !pinned)
+            return fail(new Error("Nothing to search for: give query, fromUser, topicId or pinned"));
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            const messages = await telegram.searchMessages(chatId, query, limit, minDate, maxDate);
+            const narrowed = fromUser !== undefined || topicId !== undefined || pinned !== undefined || offsetId !== undefined;
+            const messages = await telegram.searchMessages(chatId, query, limit, minDate, maxDate, narrowed ? { fromUser, topicId, pinned, offsetId } : undefined);
             const text = messages
-                .map((m) => `[#${m.id}] [${m.date}] ${m.sender}: ${m.text}${fisRichMark(m)}${m.media ? ` [${m.media.type}${m.media.fileName ? `: ${m.media.fileName}` : ""}]` : ""}${formatReactions(m.reactions)}`)
+                .map((m) => `[#${m.id}] [${m.date}] ${m.sender}: ${m.text}${fisEventMark(m)}${fisRichMark(m)}${m.media ? ` [${m.media.type}${m.media.fileName ? `: ${m.media.fileName}` : ""}]` : ""}${formatReactions(m.reactions)}`)
                 .join("\n\n");
-            return ok(text || "No messages found");
+            // Telegram MCP Starter (M34): the count and the next page only for the new conditions, the old answer is unchanged.
+            const page = narrowed ? `\n\nFound in total: ${messages.total ?? "unknown"}.${messages.nextOffsetId ? ` Next page: offsetId=${messages.nextOffsetId}` : ""}` : "";
+            return ok(`${text || "No messages found"}${page}`);
         }
         catch (e) {
             return fail(e);
