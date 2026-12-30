@@ -27,7 +27,7 @@ try {
   manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
   const pkg = JSON.parse(readFileSync(join(packageDir, "package.json"), "utf8"));
-  if (receipt.repository !== "alexfisenkov/telegram-mcp-starter" || receipt.version !== "v2.2.1" ||
+  if (receipt.repository !== "alexfisenkov/telegram-mcp-starter" || receipt.version !== "v2.3.0" ||
       !/^[a-f0-9]{40}$/.test(receipt.commitSHA ?? "")) {
     throw new Error("source receipt is missing or does not contain the pinned public commit SHA");
   }
@@ -85,7 +85,7 @@ if (!statusMode) {
   env.TELEGRAM_PROXY_SOCKS_TYPE = "5";
 }
 const transport = new StdioClientTransport({ command, args, env });
-const client = new Client({ name: "telegram-mcp-doctor", version: "2.2.1" });
+const client = new Client({ name: "telegram-mcp-doctor", version: "2.3.0" });
 const timer = setTimeout(() => {
   console.error("[X] MCP-сервер не ответил за 30 секунд.");
   process.exit(1);
@@ -94,10 +94,10 @@ const timer = setTimeout(() => {
 try {
   await client.connect(transport);
   const tools = await client.listTools();
-  const minimumTools = 183;
-  const maximumTools = statusMode ? 196 : 183;
+  const minimumTools = 184;
+  const maximumTools = statusMode ? 197 : 184;
   if (tools.tools.length < minimumTools || tools.tools.length > maximumTools) {
-    throw new Error(`Ожидалось ${statusMode ? "183–196" : "183"} инструментов для закреплённого runtime; получено ${tools.tools.length}. Перезапустите старую службу или MCP-клиенты и повторите проверку.`);
+    throw new Error(`Ожидалось ${statusMode ? "184–197" : "184"} инструментов для закреплённого runtime; получено ${tools.tools.length}. Перезапустите старую службу или MCP-клиенты и повторите проверку.`);
   }
   console.log(`[OK] MCP initialize + tools/list прошли без вызова инструментов: ${tools.tools.length} доступно.`);
   if (statusMode) {

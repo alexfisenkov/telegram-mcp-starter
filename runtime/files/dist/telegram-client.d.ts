@@ -621,7 +621,27 @@ export declare class TelegramService {
         failed: string[];
     }>;
     kickUser(chatId: string, userId: string): Promise<void>;
-    banUser(chatId: string, userId: string): Promise<void>;
+    banUser(chatId: string, userId: string, duration?: string): Promise<{
+        until: string;
+        warning?: string;
+    }>;
+    /** Telegram MCP Starter (M33) */
+    restrictUser(chatId: string, userId: string, duration: string, deny?: string[]): Promise<{
+        userId: string;
+        userName: string;
+        username?: string;
+        chatId: string;
+        chatName: string;
+        denied: string[];
+        until: string;
+        inGroup?: boolean;
+        replaced?: string;
+        warning?: string;
+    }>;
+    private editBannedForTerm;
+    private getParticipantOrNull;
+    private isParticipantInGroup;
+    private bannedStateWarning;
     unbanUser(chatId: string, userId: string): Promise<void>;
     editGroup(chatId: string, options: {
         title?: string;

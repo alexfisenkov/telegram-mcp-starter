@@ -21,6 +21,7 @@ import { Api } from "telegram/tl/index.js";
 import { getInputUser } from "telegram/Utils.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { buildReplyTo, buildStoryPrivacyRules, describeAdminLogAction, describeAdminLogDetails, describeKeyboardButton, detectMediaType, extractDiceResult, extractMessageId, extractPeerId, extractPollMediaFromUpdates, extractStoryIdFromUpdates, generateRandomBigInt, mergeBannedRights, normalizeKeyboardButton, reactionToEmoji, summarizeAllStories, summarizeBoostsList, summarizeBoostsStatus, summarizeBroadcastStats, summarizeBusinessChatLink, summarizeBusinessChatLinks, summarizeChannelDifference, summarizeDiscussionMessage, summarizeEmojiStatus, summarizeGroupCall, summarizeGroupCallParticipants, summarizeGroupsForDiscussion, summarizeMegagroupStats, summarizeMyBoosts, summarizePeer, summarizePeerStories, summarizePoll, summarizeQuickReplies, summarizeQuickReplyMessages, summarizeReadParticipants, summarizeReportResult, summarizeSavedMusic, summarizeStarsStatus, summarizeStoriesById, summarizeStoryViewsList, summarizeUpdatesDifference, } from "./telegram-helpers.js";
+import { describeUntilDate, expandRestrictFlags, explainRestrictError, missingRestrictFlags, parseRestrictDuration } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { GetSavedMusicRequest } from "./tl/saved-music.js";
 // Telegram MCP Starter (M22): сколько ждать очередной кусок файла (TELEGRAM_DOWNLOAD_STALL_MS, 120 с).
 // Меньше потолка чтения в master.js, поэтому .part успевает удалиться здесь.
@@ -3392,8 +3393,13 @@ export class TelegramService {
             return "creator";
         if (p instanceof Api.ChannelParticipantAdmin)
             return "admin";
-        if (p instanceof Api.ChannelParticipantBanned)
-            return "banned";
+        // Telegram MCP Starter (M33): a member who was only restricted is not banned and may still be in the group.
+        if (p instanceof Api.ChannelParticipantBanned) {
+            if (!p.bannedRights || p.bannedRights.viewMessages)
+                return "banned";
+            const until = describeUntilDate(p.bannedRights.untilDate);
+            return `restricted ${until === "forever" ? until : `until ${until}`}${p.left ? ", left" : ""}`;
+        }
         if (p instanceof Api.ChannelParticipantLeft)
             return "left";
         return "member";
@@ -4258,9 +4264,11 @@ export class TelegramService {
             await this.client.invoke(new Api.messages.DeleteChatUser({ chatId: entity.id, userId: inputUser }));
         }
     }
-    async banUser(chatId, userId) {
+    // Telegram MCP Starter (M33): optional `duration`; without it the ban is permanent, as before.
+    async banUser(chatId, userId, duration) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
+        const seconds = duration === undefined ? 0 : parseRestrictDuration(duration);
         const entity = await this.resolveChat(chatId);
         const user = await this.client.getEntity(userId);
         if (!(user instanceof Api.User))
@@ -4268,11 +4276,109 @@ export class TelegramService {
         if (!(entity instanceof Api.Channel))
             throw new Error("Ban is only supported for supergroups and channels");
         const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
+        if (seconds > 0) {
+            const { untilDate, actual } = await this.editBannedForTerm(entity, inputUser, ["viewMessages"], seconds, `banUser in ${chatId}`);
+            return { until: describeUntilDate(untilDate), warning: this.bannedStateWarning(actual, ["viewMessages"], untilDate) };
+        }
         await this.client.invoke(new Api.channels.EditBanned({
             channel: entity,
             participant: inputUser,
             bannedRights: new Api.ChatBannedRights({ untilDate: 0, viewMessages: true }),
         }));
+        return { until: "forever" };
+    }
+    /**
+     * Telegram MCP Starter (M33): restrict one member of a supergroup. They stay in the group and keep
+     * reading (viewMessages is never set). Lifted by unbanUser, which does not remove a member.
+     */
+    async restrictUser(chatId, userId, duration, deny) {
+        if (!this.client || !this.connected)
+            throw new Error(NOT_CONNECTED_ERROR);
+        const seconds = parseRestrictDuration(duration);
+        const flags = expandRestrictFlags(deny);
+        const entity = await this.resolveChat(chatId);
+        if (entity instanceof Api.Chat)
+            throw new Error("Restricting one member works only in supergroups, and this is a basic group. Upgrade it to a supergroup first, or limit everyone with telegram-set-chat-permissions.");
+        if (!(entity instanceof Api.Channel) || entity.broadcast)
+            throw new Error("Restricting one member works only in supergroups. In a channel use telegram-ban-user.");
+        try {
+            const user = await this.client.getEntity(userId);
+            if (!(user instanceof Api.User))
+                throw new Error("Target is not a user");
+            const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
+            // Look first: editBanned would demote an admin the account may edit, and would let a banned user back in.
+            const before = await this.getParticipantOrNull(entity, inputUser);
+            if (before instanceof Api.ChannelParticipantCreator || before instanceof Api.ChannelParticipantAdmin)
+                throw new Error("The target is an admin or the creator of this chat and cannot be restricted. Remove the admin rights first (telegram-remove-admin). Nothing was changed.");
+            if (before instanceof Api.ChannelParticipantBanned && before.bannedRights?.viewMessages)
+                throw new Error("The target is banned from this chat; restricting would let them back in. Unban them first (telegram-unban-user). Nothing was changed.");
+            const { untilDate, actual } = await this.editBannedForTerm(entity, inputUser, flags, seconds, `restrictUser in ${chatId}`);
+            return {
+                userId: user.id.toString(),
+                userName: [user.firstName, user.lastName].filter(Boolean).join(" ") || "Unknown",
+                username: user.username ?? undefined,
+                chatId: entity.id.toString(),
+                chatName: entity.title ?? "Unknown",
+                denied: flags,
+                until: describeUntilDate(untilDate),
+                inGroup: actual === undefined ? undefined : this.isParticipantInGroup(actual),
+                replaced: before instanceof Api.ChannelParticipantBanned ? describeUntilDate(before.bannedRights?.untilDate) : undefined,
+                warning: this.bannedStateWarning(actual, flags, untilDate),
+            };
+        }
+        catch (e) {
+            throw explainRestrictError(e);
+        }
+    }
+    /** Telegram MCP Starter (M33): editBanned with the term counted from the actual send, then a read-back. */
+    async editBannedForTerm(channel, participant, flags, seconds, context) {
+        // The library would sleep through a short FLOOD_WAIT and resend a stale untilDate, which Telegram
+        // could take as "forever". Let the rate limiter do the waiting: it rebuilds the request.
+        const client = Object.create(this.client, { _floodSleepThreshold: { value: 0 } });
+        let untilDate = 0;
+        await this.rateLimiter.execute(async () => {
+            untilDate = seconds === 0 ? 0 : Math.floor(Date.now() / 1000) + seconds;
+            const bannedRights = new Api.ChatBannedRights({ untilDate, ...Object.fromEntries(flags.map((flag) => [flag, true])) });
+            await client.invoke(new Api.channels.EditBanned({ channel, participant, bannedRights }));
+        }, context);
+        let actual;
+        try {
+            actual = await this.getParticipantOrNull(channel, participant);
+        }
+        catch {
+            // The change is already applied; a failed read-back is reported, not thrown.
+        }
+        return { untilDate, actual };
+    }
+    /** Telegram MCP Starter (M33): null — not a participant. */
+    async getParticipantOrNull(channel, participant) {
+        try {
+            return (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant }))).participant;
+        }
+        catch (e) {
+            if (/USER_NOT_PARTICIPANT/.test(e?.errorMessage ?? e?.message ?? ""))
+                return null;
+            throw e;
+        }
+    }
+    isParticipantInGroup(p) {
+        return p !== null && !(p instanceof Api.ChannelParticipantLeft) && !(p instanceof Api.ChannelParticipantBanned && (p.left || p.bannedRights?.viewMessages));
+    }
+    /** Telegram MCP Starter (M33): undefined — Telegram reports exactly what was requested. */
+    bannedStateWarning(actual, flags, untilDate) {
+        if (actual === undefined)
+            return "the change was accepted, but the state could not be read back";
+        const rights = actual instanceof Api.ChannelParticipantBanned ? actual.bannedRights : undefined;
+        if (!rights)
+            return "the change was accepted, but Telegram does not list this user as restricted";
+        const missing = missingRestrictFlags(rights, flags);
+        const until = describeUntilDate(rights.untilDate);
+        const problems = [
+            ...(missing.length > 0 ? [`not denied: ${missing.join(", ")}`] : []),
+            ...(rights.viewMessages && !flags.includes("viewMessages") ? ["the user is banned, not just restricted"] : []),
+            ...(until !== describeUntilDate(untilDate) ? [`actual end: ${until}`] : []),
+        ];
+        return problems.length > 0 ? `Telegram reports a different state — ${problems.join("; ")}` : undefined;
     }
     async unbanUser(chatId, userId) {
         if (!this.client)

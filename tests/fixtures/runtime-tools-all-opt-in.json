@@ -2,7 +2,7 @@
   "schema": "telegram-mcp-starter-tool-schema-v1",
   "packageVersion": "1.43.1",
   "profile": "all-opt-in",
-  "count": 196,
+  "count": 197,
   "tools": [
     {
       "annotations": {
@@ -123,6 +123,10 @@
         "properties": {
           "chatId": {
             "description": "Chat ID or username",
+            "type": "string"
+          },
+          "duration": {
+            "description": "Ban length: \"30m\", \"2h\", \"7d\", \"1d 12h\" (1 minute to 365 days) or \"forever\". Omit for a permanent ban. When it ends the user may rejoin but is not re-added",
             "type": "string"
           },
           "userId": {
@@ -3972,6 +3976,66 @@
         "type": "object"
       },
       "name": "telegram-resolve-business-chat-link"
+    },
+    {
+      "annotations": {
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "inputSchema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "chatId": {
+            "description": "Chat ID or username (supergroup)",
+            "type": "string"
+          },
+          "deny": {
+            "description": "What to deny. Default: sendMessages = all messages and media. sendPlain = text only, sendMedia = all photos, videos, audio, voice and files. Reactions are denied only if sendReactions is listed",
+            "items": {
+              "enum": [
+                "sendMessages",
+                "sendPlain",
+                "sendMedia",
+                "sendPhotos",
+                "sendVideos",
+                "sendRoundvideos",
+                "sendAudios",
+                "sendVoices",
+                "sendDocs",
+                "sendStickers",
+                "sendGifs",
+                "sendGames",
+                "sendInline",
+                "embedLinks",
+                "sendPolls",
+                "sendReactions",
+                "inviteUsers",
+                "pinMessages",
+                "changeInfo",
+                "manageTopics"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "duration": {
+            "description": "Required: \"30m\", \"2h\", \"7d\", \"1d 12h\" (1 minute to 365 days) or \"forever\"",
+            "type": "string"
+          },
+          "userId": {
+            "description": "User ID or username to restrict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chatId",
+          "userId",
+          "duration"
+        ],
+        "type": "object"
+      },
+      "name": "telegram-restrict-user"
     },
     {
       "annotations": {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { DESTRUCTIVE, fail, ok, READ_ONLY, requireConnection, sanitize, WRITE } from "./shared.js";
 export function registerChatTools(server, telegram) {
     server.registerTool("telegram-list-chats", {
@@ -236,26 +237,66 @@ export function registerChatTools(server, telegram) {
         }
     });
     server.registerTool("telegram-ban-user", {
-        description: "Ban a user from a supergroup or channel (permanent until unbanned)",
+        description: "Ban a user from a supergroup or channel: removes them and blocks rejoining. Permanent until unbanned unless duration is given. To silence someone but keep them in the group, use telegram-restrict-user",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
             userId: z.string().describe("User ID or username to ban"),
+            duration: z // Telegram MCP Starter (M33)
+                .string()
+                .optional()
+                .describe('Ban length: "30m", "2h", "7d", "1d 12h" (1 minute to 365 days) or "forever". Omit for a permanent ban. When it ends the user may rejoin but is not re-added'),
         },
         annotations: WRITE,
-    }, async ({ chatId, userId }) => {
+    }, async ({ chatId, userId, duration }) => {
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            await telegram.banUser(chatId, userId);
-            return ok(`Banned ${userId} from ${chatId}`);
+            const result = await telegram.banUser(chatId, userId, duration);
+            const term = duration === undefined ? "" : result.until === "forever" ? " forever" : ` until ${result.until} (UTC)`;
+            return ok(`Banned ${userId} from ${chatId}${term}${result?.warning ? `\nWarning: ${result.warning}` : ""}`);
+        }
+        catch (e) {
+            return fail(e);
+        }
+    });
+    // Telegram MCP Starter (M33): mute one member; the inverse is telegram-unban-user.
+    server.registerTool("telegram-restrict-user", {
+        description: "Restrict (mute) ONE member of a supergroup for a given time. They stay in the group and keep reading, but by default cannot send messages or any media. Replaces an earlier restriction of the same user. Admins, basic groups and channels are refused. Lift early with telegram-unban-user (it does not remove the member)",
+        inputSchema: {
+            chatId: z.string().describe("Chat ID or username (supergroup)"),
+            userId: z.string().describe("User ID or username to restrict"),
+            duration: z.string().describe('Required: "30m", "2h", "7d", "1d 12h" (1 minute to 365 days) or "forever"'),
+            deny: z
+                .array(z.enum(RESTRICT_FLAGS))
+                .min(1)
+                .optional()
+                .describe("What to deny. Default: sendMessages = all messages and media. sendPlain = text only, sendMedia = all photos, videos, audio, voice and files. Reactions are denied only if sendReactions is listed"),
+        },
+        annotations: WRITE,
+    }, async ({ chatId, userId, duration, deny }) => {
+        const err = await requireConnection(telegram);
+        if (err)
+            return fail(new Error(err));
+        try {
+            const r = await telegram.restrictUser(chatId, userId, duration, deny);
+            const lines = [
+                `Restricted: ${r.userName}${r.username ? ` (@${r.username})` : ""} (${r.userId})`,
+                `Chat: ${r.chatName} (${r.chatId})`,
+                `Denied: ${r.denied.includes("sendMessages") ? ["all messages and media", ...r.denied.filter((flag) => !/^(send(?!Reactions)|embed)/.test(flag))].join(", ") : r.denied.join(", ")}`,
+                `Until: ${r.until}${r.until === "forever" ? "" : " (UTC)"}`,
+                ...(r.inGroup === undefined ? [] : [r.inGroup ? "Still in the group, can read" : "Not in the group now; the restriction applies if they join"]),
+                ...(r.replaced ? [`Replaced an earlier restriction (its end: ${r.replaced})`] : []),
+                r.warning ? `Warning: ${r.warning}` : "Verified: Telegram reports this state",
+            ];
+            return ok(lines.join("\n"));
         }
         catch (e) {
             return fail(e);
         }
     });
     server.registerTool("telegram-unban-user", {
-        description: "Unban a previously banned user from a supergroup or channel",
+        description: "Unban a user in a supergroup or channel, or lift a telegram-restrict-user restriction early. A restricted member stays in the group; a banned one may rejoin but is not re-added",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
             userId: z.string().describe("User ID or username to unban"),

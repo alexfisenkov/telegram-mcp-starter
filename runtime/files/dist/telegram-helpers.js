@@ -371,6 +371,69 @@ export function mergeBannedRights(current, permissions) {
     }
     return result;
 }
+// Telegram MCP Starter (M33): restricting one member of a supergroup for a limited time.
+const DURATION_UNITS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
+const DURATION_PART = /(\d+)\s*(s|sec|seconds?|m|min|minutes?|h|hours?|d|days?|w|weeks?)(?![a-z])\s*/gy;
+// Telegram itself treats less than 30 seconds or more than 366 days as "forever". The narrower
+// bounds leave room for clock skew and a slow request, so a timed limit cannot turn permanent.
+const MIN_RESTRICT_SECONDS = 60;
+const MAX_RESTRICT_SECONDS = 365 * 86400;
+/** "30m", "2h", "1d 12h", "7 days" → seconds; "forever" → 0. Anything else throws. */
+export function parseRestrictDuration(value) {
+    const text = String(value ?? "").trim().toLowerCase();
+    if (text === "forever")
+        return 0;
+    let seconds = 0;
+    let end = 0;
+    for (const part of text.matchAll(DURATION_PART)) {
+        seconds += Number(part[1]) * DURATION_UNITS[part[2][0]];
+        end = part.index + part[0].length;
+    }
+    if (!text || end !== text.length)
+        throw new Error(`Invalid duration "${value}". Use minutes, hours, days or weeks, e.g. "30m", "2h", "7d", "1d 12h", or "forever".`);
+    if (seconds < MIN_RESTRICT_SECONDS || seconds > MAX_RESTRICT_SECONDS)
+        throw new Error(`Duration "${value}" is out of range: use from 1 minute to 365 days, or "forever". Telegram silently turns terms under 30 seconds or over 366 days into a permanent one.`);
+    return seconds;
+}
+const RESTRICT_MEDIA_FLAGS = ["sendMedia", "sendPhotos", "sendVideos", "sendRoundvideos", "sendAudios", "sendVoices", "sendDocs"];
+const RESTRICT_SEND_FLAGS = ["sendMessages", "sendPlain", ...RESTRICT_MEDIA_FLAGS, "sendStickers", "sendGifs", "sendGames", "sendInline", "embedLinks", "sendPolls"];
+/** Accepted values of `deny`. viewMessages is deliberately absent: that would be a ban. */
+export const RESTRICT_FLAGS = [...RESTRICT_SEND_FLAGS, "sendReactions", "inviteUsers", "pinMessages", "changeInfo", "manageTopics"];
+/** Expand the umbrella flags: sendMessages covers every kind of sending, sendMedia every file type. */
+export function expandRestrictFlags(deny = ["sendMessages"]) {
+    const flags = new Set(deny.flatMap((flag) => flag === "sendMessages" ? RESTRICT_SEND_FLAGS : flag === "sendMedia" ? RESTRICT_MEDIA_FLAGS : [flag]));
+    const unknown = [...flags].filter((flag) => !RESTRICT_FLAGS.includes(flag));
+    if (unknown.length > 0 || flags.size === 0)
+        throw new Error(`Nothing to restrict or unknown flags: ${unknown.join(", ") || "empty list"}. Allowed: ${RESTRICT_FLAGS.join(", ")}`);
+    return RESTRICT_FLAGS.filter((flag) => flags.has(flag));
+}
+/** Requested flags that the reported rights do not cover; an umbrella flag and its parts imply each other. */
+export function missingRestrictFlags(rights, flags) {
+    const denied = new Set(Object.keys(rights).filter((flag) => rights[flag] === true));
+    for (const [umbrella, all] of [["sendMedia", RESTRICT_MEDIA_FLAGS], ["sendMessages", RESTRICT_SEND_FLAGS]]) {
+        if (denied.has(umbrella))
+            all.forEach((flag) => denied.add(flag));
+        else if (all.every((flag) => flag === umbrella || denied.has(flag)))
+            denied.add(umbrella);
+    }
+    return flags.filter((flag) => !denied.has(flag));
+}
+/** Telegram's until_date → ISO time in UTC, or "forever" (0 and the int32 maximum both mean it). */
+export function describeUntilDate(untilDate) {
+    return !untilDate || untilDate >= 2147483647 ? "forever" : new Date(untilDate * 1000).toISOString();
+}
+/** Turn Telegram's error codes for channels.editBanned into something actionable; the code is kept. */
+export function explainRestrictError(error) {
+    const raw = error?.errorMessage || error?.message || String(error);
+    const hints = [
+        [/USER_ADMIN_INVALID/, "The target is an admin or the creator of this chat, so Telegram does not let you restrict them"],
+        [/CHAT_ADMIN_REQUIRED|RIGHT_FORBIDDEN|CHAT_WRITE_FORBIDDEN/, "This account is not an admin with the \"ban users\" right in this chat"],
+        [/PARTICIPANT_ID_INVALID|USER_ID_INVALID|USER_NOT_PARTICIPANT/, "Telegram does not recognise this user as a member of this chat"],
+        [/Could not find the input entity/i, "This account does not know the user ID yet: use @username, or call telegram-get-chat-members for this chat first"],
+    ];
+    const hint = hints.find(([pattern]) => pattern.test(raw))?.[1];
+    return hint ? new Error(`${hint} (Telegram: ${raw})`) : error;
+}
 // Telegram MCP Starter: layer-229 nested types and legacy GramJS share one keyboard projection.
 const KEYBOARD_BUTTON_TYPES = Object.freeze({
     InlineButtonTypeCallback: "KeyboardButtonCallback",

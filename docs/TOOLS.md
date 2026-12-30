@@ -1,4 +1,4 @@
-# Все инструменты по категориям (183 по умолчанию + 13 опциональных)
+# Все инструменты по категориям (184 по умолчанию + 13 опциональных)
 
 Полный справочник того, что Claude может делать в вашем Telegram после подключения. Названия инструментов приведены для понимания — **запоминать их не нужно**: пишете Claude обычным языком («перешли это сообщение Ивану»), он сам выбирает инструмент.
 
@@ -42,7 +42,11 @@
 `telegram-send-sticker`, `telegram-get-installed-stickers`, `telegram-get-recent-stickers`, `telegram-get-sticker-set`, `telegram-search-sticker-sets`
 
 ## Группы и каналы — управление
-`telegram-create-group`, `telegram-edit-group`, `telegram-invite-to-group`, `telegram-join-chat`, `telegram-leave-group`, `telegram-kick-user`, `telegram-ban-user`, `telegram-unban-user`, `telegram-set-admin`, `telegram-remove-admin`, `telegram-get-my-role`, `telegram-set-chat-permissions`, `telegram-set-slow-mode`, `telegram-get-admin-log`, `telegram-approve-join-request`, `telegram-toggle-channel-signatures`, `telegram-toggle-anti-spam`, `telegram-toggle-forum-mode`, `telegram-toggle-prehistory-hidden`
+`telegram-create-group`, `telegram-edit-group`, `telegram-invite-to-group`, `telegram-join-chat`, `telegram-leave-group`, `telegram-kick-user`, `telegram-ban-user`, `telegram-restrict-user`, `telegram-unban-user`, `telegram-set-admin`, `telegram-remove-admin`, `telegram-get-my-role`, `telegram-set-chat-permissions`, `telegram-set-slow-mode`, `telegram-get-admin-log`, `telegram-approve-join-request`, `telegram-toggle-channel-signatures`, `telegram-toggle-anti-spam`, `telegram-toggle-forum-mode`, `telegram-toggle-prehistory-hidden`
+
+`telegram-restrict-user` ограничивает одного участника супергруппы на срок: он остаётся в группе и читает, но не может писать и слать медиа. Срок обязателен: `30m`, `2h`, `7d`, `1d 12h` (от 1 минуты до 365 дней) либо `forever`. Параметр `deny` задаёт, что именно запретить: например, `["sendMedia"]` — только медиа, `["sendPlain"]` — только текст. Реакции запрещаются отдельно: `sendReactions`. Новое ограничение заменяет прежнее. Снять досрочно — `telegram-unban-user`, участника он не исключает. В обычных группах и каналах ограничение одного участника недоступно, админа ограничить нельзя.
+
+`telegram-ban-user` принимает необязательный `duration` в том же виде; без него бан бессрочный. `telegram-get-chat-members` показывает ограниченного как `[restricted until <время UTC>]` или `[restricted forever]`, забаненного — как `[banned]`.
 
 ## Информация о чатах
 `telegram-get-chat-info`, `telegram-get-chat-members`, `telegram-get-message-read-participants` (кто прочитал), `telegram-get-outbox-read-date` (когда прочитали вас)
@@ -104,6 +108,6 @@ MTProto: `telegram-list-mini-apps`, `telegram-get-mini-app-info`, `telegram-open
 | `MCP_TELEGRAM_ENABLE_STARS=1` | баланс Stars, транзакции, подписки, звёздные подарки |
 | `MCP_TELEGRAM_ENABLE_QUICK_REPLIES=1` | быстрые ответы Telegram Business |
 
-После изменения `telegram.env` перезапустите подключённый MCP-клиент. Все три группы вместе дают 196 инструмента.
+После изменения `telegram.env` перезапустите подключённый MCP-клиент. Все три группы вместе дают 197 инструментов.
 
 Фактические имена и схемы закреплены в `tests/fixtures/runtime-tools-standard.json` и `tests/fixtures/runtime-tools-all-opt-in.json`; smoke проверка сверяет с ними MCP tools/list. Обычный doctor проверяет каталог без авторизации, а `doctor.mjs --status` вызывает авторизованный read-only `telegram-status`. Подробно: [проверка установки](07-verify.md).
