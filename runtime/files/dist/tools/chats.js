@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
+import { ADMIN_RIGHTS, RESTRICT_FLAGS } from "../telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { DESTRUCTIVE, fail, ok, READ_ONLY, requireConnection, sanitize, WRITE } from "./shared.js";
 export function registerChatTools(server, telegram) {
     server.registerTool("telegram-list-chats", {
@@ -337,20 +337,30 @@ export function registerChatTools(server, telegram) {
         }
     });
     server.registerTool("telegram-set-admin", {
-        description: "Promote a user to admin in a supergroup or channel with full permissions",
+        description: "Promote a user to admin in a supergroup or channel. Without rights: full permissions except addAdmins and anonymous. With rights: only the listed ones. Calling it for an existing admin REPLACES their rights, it does not add to them. This account can grant only rights it holds itself",
         inputSchema: {
             chatId: z.string().describe("Chat ID or username"),
             userId: z.string().describe("User ID or username to promote"),
-            title: z.string().optional().describe("Custom admin title"),
+            title: z.string().optional().describe("Custom admin title. If omitted: kept when rights is given, otherwise cleared"),
+            rights: z // Telegram MCP Starter (M33)
+                .array(z.enum(ADMIN_RIGHTS))
+                .min(1)
+                .optional()
+                .describe('Exact set of rights to grant, e.g. ["deleteMessages"]. addAdmins and anonymous are granted only if listed here'),
         },
         annotations: WRITE,
-    }, async ({ chatId, userId, title }) => {
+    }, async ({ chatId, userId, title, rights }) => {
         const err = await requireConnection(telegram);
         if (err)
             return fail(new Error(err));
         try {
-            await telegram.setAdmin(chatId, userId, { title });
-            return ok(`Promoted ${userId} to admin in ${chatId}${title ? ` (${title})` : ""}`);
+            const result = await telegram.setAdmin(chatId, userId, { title, ...(rights && { rights }) });
+            return ok([
+                `Promoted ${userId} to admin in ${chatId}${title ? ` (${title})` : ""}`,
+                ...(result?.rights ? [`Admin rights now: ${result.rights.join(", ") || "none"}`] : []),
+                ...(result?.previous ? [`Replaced previous rights: ${result.previous.join(", ") || "none"}`] : []),
+                ...(result?.warning ? [`Warning: ${result.warning}`] : []),
+            ].join("\n"));
         }
         catch (e) {
             return fail(e);

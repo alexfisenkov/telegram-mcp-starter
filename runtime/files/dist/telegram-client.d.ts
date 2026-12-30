@@ -651,7 +651,13 @@ export declare class TelegramService {
     leaveGroup(chatId: string): Promise<void>;
     setAdmin(chatId: string, userId: string, options?: {
         title?: string;
-    }): Promise<void>;
+        rights?: string[];
+    }): Promise<{
+        rights?: string[];
+        previous?: string[];
+        warning?: string;
+    } | undefined>;
+    private explainSetAdminError;
     removeAdmin(chatId: string, userId: string): Promise<void>;
     unblockUser(userId: string): Promise<void>;
     muteChat(chatId: string, muteUntil: number): Promise<void>;

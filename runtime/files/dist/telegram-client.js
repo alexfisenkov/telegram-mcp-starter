@@ -21,7 +21,7 @@ import { Api } from "telegram/tl/index.js";
 import { getInputUser } from "telegram/Utils.js";
 import { RateLimiter } from "./rate-limiter.js";
 import { buildReplyTo, buildStoryPrivacyRules, describeAdminLogAction, describeAdminLogDetails, describeKeyboardButton, detectMediaType, extractDiceResult, extractMessageId, extractPeerId, extractPollMediaFromUpdates, extractStoryIdFromUpdates, generateRandomBigInt, mergeBannedRights, normalizeKeyboardButton, reactionToEmoji, summarizeAllStories, summarizeBoostsList, summarizeBoostsStatus, summarizeBroadcastStats, summarizeBusinessChatLink, summarizeBusinessChatLinks, summarizeChannelDifference, summarizeDiscussionMessage, summarizeEmojiStatus, summarizeGroupCall, summarizeGroupCallParticipants, summarizeGroupsForDiscussion, summarizeMegagroupStats, summarizeMyBoosts, summarizePeer, summarizePeerStories, summarizePoll, summarizeQuickReplies, summarizeQuickReplyMessages, summarizeReadParticipants, summarizeReportResult, summarizeSavedMusic, summarizeStarsStatus, summarizeStoriesById, summarizeStoryViewsList, summarizeUpdatesDifference, } from "./telegram-helpers.js";
-import { describeUntilDate, expandRestrictFlags, explainRestrictError, missingRestrictFlags, parseRestrictDuration } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
+import { checkAdminRights, describeUntilDate, expandRestrictFlags, explainRestrictError, grantedAdminRights, missingRestrictFlags, parseRestrictDuration } from "./telegram-helpers.js"; // Telegram MCP Starter (M33)
 import { GetSavedMusicRequest } from "./tl/saved-music.js";
 // Telegram MCP Starter (M22): сколько ждать очередной кусок файла (TELEGRAM_DOWNLOAD_STALL_MS, 120 с).
 // Меньше потолка чтения в master.js, поэтому .part успевает удалиться здесь.
@@ -4446,6 +4446,8 @@ export class TelegramService {
     async setAdmin(chatId, userId, options) {
         if (!this.client)
             throw new Error(NOT_CONNECTED_ERROR);
+        // Telegram MCP Starter (M33): an explicit list of rights is checked before anything is sent.
+        const chosen = options?.rights === undefined ? undefined : checkAdminRights(options.rights);
         const entity = await this.resolveChat(chatId);
         if (!(entity instanceof Api.Channel))
             throw new Error("Set admin is only supported for supergroups and channels");
@@ -4453,28 +4455,74 @@ export class TelegramService {
         if (!(user instanceof Api.User))
             throw new Error("Target is not a user");
         const inputUser = new Api.InputUser({ userId: user.id, accessHash: user.accessHash ?? bigInt.zero });
-        await this.client.invoke(new Api.channels.EditAdmin({
-            channel: entity,
-            userId: inputUser,
-            adminRights: new Api.ChatAdminRights({
-                changeInfo: true,
-                postMessages: true,
-                editMessages: true,
-                deleteMessages: true,
-                banUsers: true,
-                inviteUsers: true,
-                pinMessages: true,
-                manageCall: true,
-                // Telegram MCP Starter (M27): without manageTopics an admin cannot create or edit
-                // forum topics (`You must be an admin in this chat`); stories get the same full rights.
-                // addAdmins and anonymous are deliberately NOT granted: only the owner appoints admins.
-                manageTopics: true,
-                postStories: true,
-                editStories: true,
-                deleteStories: true,
-            }),
-            rank: options?.title ?? "",
-        }));
+        const before = chosen ? await this.getParticipantOrNull(entity, inputUser) : undefined;
+        const adminRights = new Api.ChatAdminRights(chosen ? Object.fromEntries(chosen.map((name) => [name, true])) : {
+            changeInfo: true,
+            postMessages: true,
+            editMessages: true,
+            deleteMessages: true,
+            banUsers: true,
+            inviteUsers: true,
+            pinMessages: true,
+            manageCall: true,
+            // Telegram MCP Starter (M27): without manageTopics an admin cannot create or edit
+            // forum topics (`You must be an admin in this chat`); stories get the same full rights.
+            // addAdmins and anonymous are deliberately NOT granted: only the owner appoints admins.
+            manageTopics: true,
+            postStories: true,
+            editStories: true,
+            deleteStories: true,
+        });
+        try {
+            await this.client.invoke(new Api.channels.EditAdmin({
+                channel: entity,
+                userId: inputUser,
+                adminRights,
+                // With explicit rights an omitted title keeps the current one instead of erasing it.
+                rank: options?.title ?? before?.rank ?? "",
+            }));
+        }
+        catch (e) {
+            throw await this.explainSetAdminError(e, entity, grantedAdminRights(adminRights));
+        }
+        if (!chosen)
+            return undefined;
+        const previous = before?.adminRights ? grantedAdminRights(before.adminRights) : undefined;
+        try {
+            const after = await this.getParticipantOrNull(entity, inputUser);
+            const rights = grantedAdminRights(after?.adminRights);
+            const missing = chosen.filter((name) => !rights.includes(name));
+            return { rights, previous, warning: missing.length > 0 ? `Telegram did not grant: ${missing.join(", ")}` : undefined };
+        }
+        catch {
+            return { previous, warning: "the change was accepted, but the resulting rights could not be read back" };
+        }
+    }
+    /** Telegram MCP Starter (M33): name the rights this account lacks; Telegram itself only says "not allowed". */
+    async explainSetAdminError(error, channel, requested) {
+        const raw = error?.errorMessage || error?.message || String(error);
+        if (!/RIGHT_FORBIDDEN|CHAT_ADMIN_REQUIRED|admin rights do not allow|must be an admin/i.test(`${raw} ${error?.message ?? ""}`))
+            return error;
+        let own;
+        try {
+            own = (await this.client.invoke(new Api.channels.GetParticipant({ channel, participant: new Api.InputPeerSelf() }))).participant;
+        }
+        catch {
+            return error;
+        }
+        if (own instanceof Api.ChannelParticipantCreator)
+            return error;
+        if (!(own instanceof Api.ChannelParticipantAdmin))
+            return new Error(`This account is not an admin in this chat, so it cannot appoint admins (Telegram: ${raw})`);
+        const held = grantedAdminRights(own.adminRights);
+        // postMessages and editMessages exist only in channels, "other" is not a real permission.
+        const ignored = channel.broadcast ? ["other"] : ["other", "postMessages", "editMessages"];
+        const missing = [...new Set(["addAdmins", ...requested])].filter((name) => !held.includes(name) && !ignored.includes(name));
+        const usable = held.filter((name) => name !== "addAdmins" && name !== "other");
+        const hint = held.includes("addAdmins") && usable.length > 0 ? ` Pass \`rights\` with only what this account holds: ${usable.join(", ")}` : "";
+        return new Error(missing.length > 0
+            ? `This account cannot grant rights it does not have. Missing: ${missing.join(", ")}.${hint} (Telegram: ${raw})`
+            : `This account holds all the requested rights, but Telegram refused: the target may be an admin appointed by someone else (Telegram: ${raw})`);
     }
     async removeAdmin(chatId, userId) {
         if (!this.client)

@@ -371,6 +371,17 @@ export function mergeBannedRights(current, permissions) {
     }
     return result;
 }
+// Telegram MCP Starter (M33): the names telegram-set-admin accepts in `rights`, as in Telegram's ChatAdminRights.
+export const ADMIN_RIGHTS = ["changeInfo", "postMessages", "editMessages", "deleteMessages", "banUsers", "inviteUsers", "pinMessages", "addAdmins", "anonymous", "manageCall", "other", "manageTopics", "postStories", "editStories", "deleteStories", "manageDirectMessages", "manageRanks", "manageLinkedPeers", "manageWelcomeMessages"];
+export function checkAdminRights(rights) {
+    const unknown = rights.filter((name) => !ADMIN_RIGHTS.includes(name));
+    if (unknown.length > 0 || rights.length === 0)
+        throw new Error(`${unknown.length > 0 ? `Unknown admin rights: ${unknown.join(", ")}` : "The list of admin rights is empty; use telegram-remove-admin to demote"}. Allowed: ${ADMIN_RIGHTS.join(", ")}`);
+    return ADMIN_RIGHTS.filter((name) => rights.includes(name));
+}
+export function grantedAdminRights(rights) {
+    return ADMIN_RIGHTS.filter((name) => rights?.[name] === true);
+}
 // Telegram MCP Starter (M33): restricting one member of a supergroup for a limited time.
 const DURATION_UNITS = { s: 1, m: 60, h: 3600, d: 86400, w: 604800 };
 const DURATION_PART = /(\d+)\s*(s|sec|seconds?|m|min|minutes?|h|hours?|d|days?|w|weeks?)(?![a-z])\s*/gy;

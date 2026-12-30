@@ -4659,8 +4659,37 @@
             "description": "Chat ID or username",
             "type": "string"
           },
+          "rights": {
+            "description": "Exact set of rights to grant, e.g. [\"deleteMessages\"]. addAdmins and anonymous are granted only if listed here",
+            "items": {
+              "enum": [
+                "changeInfo",
+                "postMessages",
+                "editMessages",
+                "deleteMessages",
+                "banUsers",
+                "inviteUsers",
+                "pinMessages",
+                "addAdmins",
+                "anonymous",
+                "manageCall",
+                "other",
+                "manageTopics",
+                "postStories",
+                "editStories",
+                "deleteStories",
+                "manageDirectMessages",
+                "manageRanks",
+                "manageLinkedPeers",
+                "manageWelcomeMessages"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
           "title": {
-            "description": "Custom admin title",
+            "description": "Custom admin title. If omitted: kept when rights is given, otherwise cleared",
             "type": "string"
           },
           "userId": {
